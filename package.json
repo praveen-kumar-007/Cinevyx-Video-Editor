@@ -1,0 +1,26 @@
+{
+  "name": "cinevyx",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "dev": "pnpm --filter @cinevyx/web dev",
+    "build": "pnpm typecheck && pnpm --filter @cinevyx/web build",
+    "preview": "pnpm --filter @cinevyx/web preview",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "media:gen": "node scripts/gen-media.mjs",
+    "build:exe": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/desktop dist",
+    "build:apk": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android apk",
+    "build:aab": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android aab"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^24.0.0",
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

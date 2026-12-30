@@ -1,0 +1,28 @@
+import { defineConfig } from '@playwright/test';
+
+// System Chrome is used (not bundled Chromium) because it ships the H.264 and AAC codecs.
+const gpuArgs = ['--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-webgpu', '--autoplay-policy=no-user-gesture-required'];
+
+export default defineConfig({
+  testDir: 'tests',
+  timeout: 120_000,
+  workers: 1,
+  reporter: [['list']],
+  outputDir: 'test-results',
+  use: {
+    baseURL: 'http://localhost:5173',
+    channel: 'chrome',
+    launchOptions: { args: gpuArgs },
+    trace: 'retain-on-failure',
+  },
+  projects: [
+    { name: 'desktop', use: { viewport: { width: 1440, height: 900 } } },
+    { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } },
+  ],
+  webServer: {
+    command: 'pnpm --filter @cinevyx/web dev',
+    url: 'http://localhost:5173',
+    reuseExistingServer: true,
+    timeout: 60_000,
+  },
+});

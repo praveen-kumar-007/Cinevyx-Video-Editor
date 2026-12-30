@@ -1,0 +1,17 @@
+{
+  "name": "@cinevyx/android",
+  "version": "0.0.1",
+  "private": true,
+  "scripts": {
+    "sync": "cap sync android",
+    "apk": "cap sync android && node scripts/gradle.mjs assembleDebug",
+    "aab": "cap sync android && node scripts/gradle.mjs bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1"
+  }
+}

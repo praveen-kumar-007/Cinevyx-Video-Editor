@@ -1,0 +1,92 @@
+import type { Rational } from '@cinevyx/core';
+import type { RendererBackend } from './render/renderer';
+
+export interface MediaInfo {
+  name: string;
+  sizeBytes: number;
+  container: string;
+  duration: Rational;
+  video: {
+    codec: string;
+    /** Display size after rotation. */
+    width: number;
+    height: number;
+    rotation: 0 | 90 | 180 | 270;
+    frameRate: Rational;
+  } | null;
+  audio: { codec: string; sampleRate: number; channels: number } | null;
+}
+
+export type VideoCodecChoice = 'avc' | 'hevc' | 'vp9' | 'av1';
+
+export interface ExportSettings {
+  container: 'mp4' | 'webm';
+  videoCodec: VideoCodecChoice;
+  width: number;
+  height: number;
+  frameRate: Rational;
+  /** Video bitrate in bits per second. */
+  videoBitrate: number;
+  audioBitrate: number;
+}
+
+export interface ExportResult {
+  frames: number;
+  bytes: number;
+  elapsedMs: number;
+  videoCodec: string;
+  audioCodec: string | null;
+  backend: RendererBackend;
+}
+
+export interface Snapshot {
+  width: number;
+  height: number;
+  /** RGBA, top row first. */
+  pixels: ArrayBuffer;
+  /** Timestamp of the source frame that was drawn, in microseconds. */
+  frameTimeUs: number;
+}
+
+/** Requests that get exactly one reply. */
+export type EngineCall =
+  | { type: 'init'; canvas: OffscreenCanvas; prefer?: RendererBackend }
+  | { type: 'open'; file: File }
+  | { type: 'close' }
+  | { type: 'snapshot'; t: Rational; maxWidth: number }
+  | { type: 'export'; settings: ExportSettings; handle: FileSystemFileHandle };
+
+export interface EngineReplies {
+  init: { backend: RendererBackend };
+  open: MediaInfo;
+  close: null;
+  snapshot: Snapshot;
+  export: ExportResult;
+}
+
+/** One-way commands. */
+export type EngineCommand =
+  | { type: 'seek'; t: Rational }
+  | { type: 'play'; playId: number; from: Rational; anchorEpochMs: number }
+  | { type: 'anchor'; playId: number; anchorEpochMs: number }
+  | { type: 'pause' }
+  | { type: 'cancelExport' };
+
+export type ToWorker = ({ id: number } & EngineCall) | ({ id?: undefined } & EngineCommand);
+
+export type FromWorker =
+  | { type: 'reply'; id: number; ok: true; value: unknown }
+  | { type: 'reply'; id: number; ok: false; error: string; code?: string }
+  | { type: 'time'; timeUs: number }
+  | { type: 'audio'; playId: number; timestamp: number; sampleRate: number; channels: Float32Array[] }
+  | { type: 'ended'; playId: number }
+  | { type: 'exportProgress'; frame: number; totalFrames: number }
+  | { type: 'error'; message: string };
+
+/** Error with a stable code the interface can translate. */
+export class EngineError extends Error {
+  constructor(readonly code: 'unsupported-format' | 'no-video' | 'cannot-decode' | 'cannot-encode' | 'cancelled' | 'no-media' | 'internal', message: string) {
+    super(message);
+    this.name = 'EngineError';
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "@cinevyx/desktop",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Cinevyx Video Editor for Windows",
+  "author": "Cinevyx",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "prepare-ffmpeg": "node scripts/prepare-ffmpeg.mjs",
+    "pack": "pnpm prepare-ffmpeg && electron-builder --win --dir",
+    "dist": "pnpm prepare-ffmpeg && electron-builder --win nsis"
+  },
+  "devDependencies": {
+    "electron": "^45.8.3",
+    "electron-builder": "^26.18.0"
+  }
+}

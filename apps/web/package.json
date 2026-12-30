@@ -1,0 +1,27 @@
+{
+  "name": "@cinevyx/web",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@cinevyx/core": "workspace:*",
+    "@cinevyx/engine": "workspace:*",
+    "@cinevyx/platform": "workspace:*",
+    "@cinevyx/ui": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "latest",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.6"
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@cinevyx/engine",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@cinevyx/core": "workspace:*",
+    "@cinevyx/platform": "workspace:*",
+    "mediabunny": "^1.66.8"
+  }
+}

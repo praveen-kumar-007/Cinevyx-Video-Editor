@@ -1,0 +1,75 @@
+export type PlatformKind = 'web' | 'windows' | 'android';
+
+export interface Capabilities {
+  platform: PlatformKind;
+  webgpu: boolean;
+  webgl2: boolean;
+  gpuName: string | null;
+  webcodecs: boolean;
+  /** Codecs the device can encode at 1080p, checked with WebCodecs. */
+  encode: { avc: boolean; hevc: boolean; vp9: boolean; av1: boolean; aac: boolean; opus: boolean };
+  opfs: boolean;
+  fileSystemAccess: boolean;
+  crossOriginIsolated: boolean;
+  offscreenCanvas: boolean;
+  cores: number;
+  /** Approximate device memory in GB when the browser reports it. */
+  memoryGb: number | null;
+  touch: boolean;
+  /** Native helpers (FFmpeg on Windows, MediaCodec on Android) when wrapped. */
+  nativeExport: boolean;
+}
+
+/** A reason a required feature is missing, with what the user can do instead. */
+export interface CapabilityProblem {
+  id: 'no-webcodecs' | 'no-gpu' | 'no-opfs' | 'no-h264-encode' | 'not-isolated' | 'no-offscreen';
+  blocking: boolean;
+}
+
+export interface ExportTarget {
+  handle: FileSystemFileHandle;
+  name: string;
+  /** `user-file`: written straight to a file the user picked. `app-storage`: private storage, needs delivery. */
+  location: 'user-file' | 'app-storage';
+}
+
+export interface ProbeStream {
+  type: 'video' | 'audio';
+  codec: string;
+  width?: number;
+  height?: number;
+  frameRate?: string;
+  frames?: number;
+  sampleRate?: number;
+  channels?: number;
+  durationSec?: number;
+}
+
+export interface ProbeResult {
+  tool: string;
+  format: string;
+  durationSec: number;
+  sizeBytes: number;
+  streams: ProbeStream[];
+}
+
+export interface DbClient {
+  /** True when the database is stored on disk (OPFS). False means it lives in memory only. */
+  readonly persistent: boolean;
+  readonly sqliteVersion: string;
+  exec(sql: string, params?: readonly (string | number | null | Uint8Array)[]): Promise<Record<string, unknown>[]>;
+}
+
+export interface Platform {
+  readonly kind: PlatformKind;
+  detectCapabilities(): Promise<Capabilities>;
+  /** Opens the system file picker. Returns an empty list if the user cancels. */
+  pickMediaFiles(): Promise<File[]>;
+  /** Where an export will be written. Returns null if the user cancels. */
+  createExportTarget(suggestedName: string, mime: string): Promise<ExportTarget | null>;
+  /** Hands a finished export to the user (download, reveal or share, depending on platform). */
+  deliverExport(target: ExportTarget): Promise<'saved' | 'downloaded' | 'shared'>;
+  /** Checks a finished file with native FFprobe where it exists. Null when not available. */
+  probeExport(target: ExportTarget): Promise<ProbeResult | null>;
+  openDb(): Promise<DbClient>;
+}
