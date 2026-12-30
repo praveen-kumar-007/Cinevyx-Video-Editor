@@ -134,3 +134,12 @@ export const useStore = create<AppState>(() => ({
 /** The project to show: the live drag preview if there is one, otherwise the committed state. */
 export const selectProject = (s: AppState): Project | null => s.draft ?? s.history?.present ?? null;
 export const useProject = (): Project | null => useStore(selectProject);
+
+/**
+ * The playhead, for a part of the interface that needs it only some of the time. While `live` is
+ * false the part is not drawn again as the playhead moves, which is what keeps playback smooth.
+ * Handlers must read the time fresh (`controller.propTime`, `useStore.getState().time`).
+ */
+export function useTime(live = true): Rational {
+  return useStore((s) => (live ? s.time : ZERO));
+}

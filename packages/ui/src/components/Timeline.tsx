@@ -301,8 +301,9 @@ function Playhead({ zoom, viewLeft, scroller }: { zoom: number; viewLeft: number
   }, [x, playing, scroller]);
 
   if (x < viewLeft - 1) return null;
+  // Moved with a transform, which the browser can do without laying out or repainting the timeline.
   return (
-    <div data-testid="playhead" className="cx-playhead" style={{ left: HEADER_W + x }}>
+    <div data-testid="playhead" className="cx-playhead" style={{ left: HEADER_W, transform: `translateX(${x}px)`, willChange: 'transform' }}>
       <span className="cx-playhead-cap" />
     </div>
   );

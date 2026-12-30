@@ -118,6 +118,8 @@ class Controller {
             onError: (message) => this.notify({ kind: 'error', key: 'error.generic', vars: { msg: message } }),
           },
           prefer === 'webgl2' || prefer === 'webgpu' ? prefer : undefined,
+          // A phone screen shows the preview about 1000 pixels wide at most; drawing fewer pixels keeps effects smooth there.
+          caps.touch && Math.min(screen.width, screen.height) < 600 ? 960 : 1280,
         );
         const { backend } = await this.engine.ready;
         this.set({ backend });

@@ -10,10 +10,10 @@ import { Icon } from './Icon';
 function Transcript() {
   const t = useT();
   const project = useProject();
-  const time = useStore((s) => s.time);
   const words = useMemo(() => (project ? transcriptWords(project) : []), [project]);
+  // The word under the playhead, so the list is drawn again only when that word changes.
+  const current = useStore((s) => { const now = s.time.n / s.time.d; return words.findIndex((w) => now >= w.start && now < w.end); });
   const [sel, setSel] = useState<[number, number] | null>(null);
-  const now = time.n / time.d;
   if (words.length === 0) return <p className="mt-1 text-xs text-muted">{t('transcript.empty')}</p>;
   const lo = sel ? Math.min(sel[0], sel[1]) : -1;
   const hi = sel ? Math.max(sel[0], sel[1]) : -1;
@@ -26,7 +26,7 @@ function Transcript() {
             key={`${w.clipId}-${i}`}
             type="button"
             data-testid="word"
-            className={`mr-1 rounded px-1 ${i >= lo && i <= hi ? 'bg-danger/40 text-text line-through' : now >= w.start && now < w.end ? 'bg-accent/30' : 'hover:bg-line'}`}
+            className={`mr-1 rounded px-1 ${i >= lo && i <= hi ? 'bg-danger/40 text-text line-through' : i === current ? 'bg-accent/30' : 'hover:bg-line'}`}
             onClick={(e) => {
               controller.seekSeconds(w.start);
               setSel(e.shiftKey && sel ? [sel[0], i] : [i, i]);

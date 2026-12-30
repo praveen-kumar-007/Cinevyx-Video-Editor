@@ -15,8 +15,8 @@ const epochNow = () => performance.timeOrigin + performance.now();
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const reportError = (err: unknown) => post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
 
-/** Longest side of the preview canvas backing store. */
-const PREVIEW_MAX = 1280;
+/** Longest side of the preview canvas backing store. The interface may ask for less on a phone. */
+let previewMax = 1280;
 
 registerBuiltinFx();
 
@@ -44,7 +44,7 @@ async function auxRenderer(): Promise<Renderer> {
 function sizePreview(): void {
   if (!preview || !project) return;
   const { width, height } = project.canvas;
-  const s = Math.min(1, PREVIEW_MAX / Math.max(width, height));
+  const s = Math.min(1, previewMax / Math.max(width, height));
   preview.resize(Math.max(2, Math.round(width * s)), Math.max(2, Math.round(height * s)));
 }
 
@@ -404,6 +404,7 @@ async function handleCall(msg: EngineCall): Promise<{ value: EngineReplies[Engin
   switch (msg.type) {
     case 'init': {
       backendPref = msg.prefer;
+      if (msg.previewMax) previewMax = Math.max(320, Math.min(1920, msg.previewMax));
       preview = await createRenderer(msg.canvas, msg.prefer);
       sizePreview();
       return { value: { backend: preview.backend } };

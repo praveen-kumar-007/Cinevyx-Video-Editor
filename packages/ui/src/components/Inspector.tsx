@@ -3,7 +3,7 @@ import { FONT_FAMILIES, type ParamDef } from '@cinevyx/engine';
 import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { controller } from '../controller';
 import { type MessageKey, useT } from '../i18n';
-import { useProject, useStore } from '../store';
+import { useProject, useStore, useTime } from '../store';
 import { IconButton } from './Icon';
 
 export const SHAPES: { key: MessageKey; ratio: string; width: number; height: number }[] = [
@@ -128,10 +128,11 @@ function ProjectSettings() {
 /** Slider for an animatable property. Shows the value at the playhead; the diamond adds or removes a keyframe there. */
 function PropSlider(props: { clip: Clip; prop: AnimProp; label: string; min: number; max: number; step: number; show: (v: number) => string; scale?: number }) {
   const t = useT();
-  const time = useStore((s) => s.time);
   const last = useRef<Command | null>(null);
   const { clip, prop } = props;
   const anim = prop === 'volume' ? (clip.kind === 'media' ? clip.volume : null) : clip.transform[prop];
+  // Without keyframes the value is the same at every time, so the slider need not follow the playhead.
+  const time = useTime(!!anim && hasKeys(anim));
   if (!anim) return null;
   const k = props.scale ?? 1;
   const at = clamp(time, clip.start, clipEnd(clip));
@@ -242,9 +243,9 @@ function TextSettings({ clip }: { clip: TextClip }) {
 function FxSlider({ clip, fx, param }: { clip: Clip; fx: EffectInstance; param: ParamDef }) {
   const t = useT();
   const lang = useStore((s) => s.lang);
-  const time = useStore((s) => s.time);
   const last = useRef<Command | null>(null);
   const anim = fx.values[param.id] ?? { v: Number(param.default) };
+  const time = useTime(hasKeys(anim));
   const rel = sub(clamp(time, clip.start, clipEnd(clip)), clip.start);
   const value = evalAnim(anim, rel);
   const commit = () => {
@@ -471,10 +472,10 @@ function BezierEditor({ ease, onLive, onCommit }: { ease: readonly [number, numb
 /** Keyframe navigation, removal and easing for the selected clip, plus the auto-keyframe switch. */
 function KeyframePanel({ clip }: { clip: Clip }) {
   const t = useT();
-  const time = useStore((s) => s.time);
   const autoKey = useStore((s) => s.autoKey);
   const last = useRef<Command | null>(null);
   const keys = clipKeyTimes(clip);
+  const time = useTime(keys.length > 0);
   const index = keys.findIndex((k) => k.n === time.n && k.d === time.d);
   const ease = index >= 0 ? easeAt(clip, sub(time, clip.start)) : null;
   const setEase = (e: Ease) => controller.edit({ type: 'setKeysEase', clipId: clip.id, at: time, ease: e }, 'history.key-ease');

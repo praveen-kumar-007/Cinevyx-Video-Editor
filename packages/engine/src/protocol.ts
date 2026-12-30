@@ -56,7 +56,8 @@ export interface Waveform {
 
 /** Requests that get exactly one reply. */
 export type EngineCall =
-  | { type: 'init'; canvas: OffscreenCanvas; prefer?: RendererBackend }
+  /** `previewMax`: longest side of the preview picture in pixels (smaller on phones, where the screen is small and the GPU weaker). */
+  | { type: 'init'; canvas: OffscreenCanvas; prefer?: RendererBackend; previewMax?: number }
   | { type: 'addAsset'; assetId: Id; file: File }
   | { type: 'removeAsset'; assetId: Id }
   | { type: 'snapshot'; t: Rational; maxWidth: number }

@@ -24,12 +24,12 @@ export class EngineClient {
   private isPlaying = false;
   readonly ready: Promise<{ backend: RendererBackend }>;
 
-  constructor(canvas: HTMLCanvasElement, private readonly events: EngineEvents = {}, prefer?: RendererBackend) {
+  constructor(canvas: HTMLCanvasElement, private readonly events: EngineEvents = {}, prefer?: RendererBackend, previewMax?: number) {
     this.worker = new Worker(new URL('./worker/engine.worker.ts', import.meta.url), { type: 'module', name: 'cinevyx-engine' });
     this.worker.onmessage = (ev: MessageEvent<FromWorker>) => this.onMessage(ev.data);
     this.worker.onerror = (ev) => this.events.onError?.(ev.message || 'Engine worker crashed');
     const offscreen = canvas.transferControlToOffscreen();
-    this.ready = this.call({ type: 'init', canvas: offscreen, prefer }, [offscreen]);
+    this.ready = this.call({ type: 'init', canvas: offscreen, prefer, previewMax }, [offscreen]);
   }
 
   get playing(): boolean {

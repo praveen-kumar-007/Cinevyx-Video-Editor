@@ -43,7 +43,7 @@ export function Preview() {
         {empty && <p className="pointer-events-none absolute px-6 text-center text-sm text-muted">{t('preview.empty')}</p>}
       </div>
       <div className="flex items-center justify-center gap-1 border-t border-line px-3 py-1.5">
-        <span data-testid="timecode" className="mr-auto w-24 whitespace-nowrap font-mono text-xs tabular-nums text-text sm:text-sm">
+        <span data-testid="timecode" style={{ contain: 'strict', height: '1.5em' }} className="mr-auto w-24 whitespace-nowrap font-mono text-xs tabular-nums text-text sm:text-sm">
           <Timecode rate={project.frameRate} />
         </span>
         <IconButton icon="prev" label={`${t('transport.prev')} (←)`} disabled={exporting || empty} onClick={() => controller.stepFrames(-1)} />

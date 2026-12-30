@@ -11,8 +11,9 @@ export function FxPanel({ tab }: { tab: Exclude<LeftTab, 'media' | 'captions'> }
   const t = useT();
   const lang = useStore((s) => s.lang);
   const thumbs = useStore((s) => s.fxThumbs);
-  const time = useStore((s) => s.time);
   const playing = useStore((s) => s.playing);
+  // Only where the playhead rests matters here, so the grid is not drawn again during playback.
+  const time = useStore((s) => (s.playing ? null : s.time));
   const version = useStore((s) => s.history?.present);
   const [query, setQuery] = useState('');
   const [cat, setCat] = useState<string | null>(null);
