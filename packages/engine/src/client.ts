@@ -116,6 +116,11 @@ export class EngineClient {
     this.send({ type: 'setProject', project });
   }
 
+  /** Call from the user's first click or key press: starts the sound output so the first Play is prompt. */
+  warmAudio(): void {
+    void this.audio.warm();
+  }
+
   async play(): Promise<void> {
     if (this.isPlaying || toSeconds(this.duration) <= 0) return;
     // Restart from the beginning when at (or within a frame of) the end.

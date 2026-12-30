@@ -101,14 +101,14 @@ export function brightness(a: Shot): number {
 }
 
 /** Exports to app storage (no save dialog), copies the file out of the browser, returns its path. */
-export async function exportToDisk(page: Page, format: 'mp4-avc' | 'webm-vp9' | 'm4a-aac' | 'wav-pcm', shortSide: number | null, saveAs: string): Promise<string> {
+export async function exportToDisk(page: Page, format: 'mp4-avc' | 'webm-vp9' | 'mp4-av1' | 'webm-av1' | 'm4a-aac' | 'wav-pcm', shortSide: number | null, saveAs: string): Promise<string> {
   void app(page, ({ controller }, c) => controller.export(c, true), { format, shortSide, quality: 1 });
   const done = async () => (await app(page, ({ useStore }) => useStore.getState().exportState.phase)) === 'done';
   await expect
     .poll(async () => {
       if (await page.getByTestId('error').count()) throw new Error(`Export failed: ${await page.getByTestId('error').textContent()}`);
       return done();
-    }, { timeout: 120_000 })
+    }, { timeout: 840_000 })
     .toBe(true);
   const b64 = await page.evaluate(async () => {
     const st = (globalThis as any).__cinevyx.useStore.getState().exportState;

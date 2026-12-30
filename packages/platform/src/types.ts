@@ -8,6 +8,13 @@ export interface Capabilities {
   webcodecs: boolean;
   /** Codecs the device can encode at 1080p, checked with WebCodecs. */
   encode: { avc: boolean; hevc: boolean; vp9: boolean; av1: boolean; aac: boolean; opus: boolean };
+  /**
+   * Largest export each video encoder accepts on this device, as the short side in pixels
+   * (2160 is 4K, 4320 is 8K, 8640 is 16K). 0 when the codec is not available.
+   */
+  maxEncode: { avc: number; hevc: number; vp9: number; av1: number };
+  /** Longest side of a picture the graphics hardware can hold. */
+  maxTexture: number;
   opfs: boolean;
   fileSystemAccess: boolean;
   crossOriginIsolated: boolean;

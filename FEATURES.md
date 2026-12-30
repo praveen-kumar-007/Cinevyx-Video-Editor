@@ -70,15 +70,15 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | SRT, VTT, ASS import and export | 4 | done | partial | partial | All three formats written and read back (unit tests); import and export through the interface and the MCP server. Windows and Android: same build, not run there |
 | **D. Audio** | | | | | |
 | Waveforms | 1 | done | partial | partial | Computed in the worker, drawn on audio clips |
-| Fades and volume keyframes | 2 | partial | partial | partial | Volume keyframes done and verified in exported audio (6 dB at half fade). One-click fade handles not started |
-| Equaliser | 2 | none | none | none | |
-| Compressor and limiter | 2 | none | none | none | |
-| Loudness normalisation | 2 | none | none | none | |
-| Noise reduction | 4 | none | none | none | |
+| Fades and volume keyframes | 2 | done | partial | partial | Fade in and out per clip (drawn on the clip) and volume keyframes, both verified in exported audio. Windows and Android: same build, not separately tested there |
+| Equaliser | 2 | done | partial | partial | Three bands with presets (clear voice, warm, bright, phone); verified by measuring exported tone levels. Windows and Android: same build, not separately tested there |
+| Compressor and limiter | 2 | done | partial | partial | Per-clip compressor and noise gate; a limiter on the final mix keeps exports under full scale (verified). Windows and Android: same build, not separately tested there |
+| Loudness normalisation | 2 | done | partial | partial | Measures to ITU-R BS.1770 and sets the clip to -14 LUFS; FFmpeg's own meter confirms the result. Per clip, not yet for the whole mix. Windows and Android: same build, not separately tested there |
+| Noise reduction | 4 | partial | partial | partial | A noise gate mutes hiss between words. True noise reduction (removing noise under speech) is not built |
 | Vocal isolation | 4 | none | none | none | |
 | Beat detection | 2 | none | none | none | |
 | Auto-ducking | 2 | none | none | none | |
-| Voice effects | 2 | none | none | none | |
+| Voice effects | 2 | partial | partial | partial | Tone presets only (for example "Phone"). No pitch or robot-style voice changers yet |
 | Voice recording | 2 | none | none | none | |
 | **E. Local AI** | | | | | |
 | Speech to text | 4 | partial | partial | partial | Whisper on the device through WebGPU, with a CPU fallback; model downloaded once and cached. See "Automatic captions" for what was verified |
@@ -106,13 +106,13 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | **G. Export** | | | | | |
 | MP4 H.264 | 1 | done | done | partial | Whole timeline with mixed audio. ffprobe: codec, size, exact frame count, A/V start within one frame; pictures match the preview. Android: in the .apk, not yet run on a device |
 | WebM (VP9, AV1) | 1 | partial | partial | partial | VP9 + Opus done and verified on web; AV1 not offered yet |
-| HEVC, AV1 in MP4 | 6 | none | none | none | Where the device supports it |
+| HEVC, AV1 in MP4 | 6 | partial | partial | partial | AV1 in MP4 and WebM offered where the device can encode it. HEVC is not available through this PC's browser encoders |
 | MOV, ProRes | 6 | none | none | none | ProRes: Windows only (native FFmpeg) |
 | GIF | 6 | none | none | none | |
-| Audio only | 2 | none | none | none | |
+| Audio only | 2 | done | partial | partial | M4A (AAC) and WAV, verified with ffprobe. Windows and Android: same build, not separately tested there |
 | Image sequence | 6 | none | none | none | |
-| Up to 4K60 | 6 | none | none | none | |
-| 8K | 6 | n/a | none | n/a | Capable Windows PCs only |
+| Up to 4K60 | 6 | partial | partial | partial | 4K is offered where the device encoder accepts it (H.264, VP9 and AV1 on this PC). The app detects each encoder's real limit at start. 60 fps follows the project frame rate; no 4K60 export was timed yet |
+| 8K | 6 | partial | partial | n/a | Real 7680x4320 export verified on this PC in Chrome with VP9 (ffprobe and a frame check), 3 frames only; long 8K exports are untested for time and memory. Beyond the brief: 16K (15360x8640) with AV1 also exported and verified here, 2 frames only. It is very slow for real videos and few players can show it. Not run in the Windows app or on Android |
 | Presets (YouTube, Reels, Shorts, Facebook) | 1 | done | partial | partial | With a hint when the canvas shape does not suit the preset |
 | Hardware encoders NVENC, QSV, AMF | 6 | n/a | partial | n/a | Bundled FFmpeg finds working NVENC and QSV encoders on this PC; not yet used for export. AMF cannot be tested here |
 | Batch queue | 6 | n/a | none | n/a | |

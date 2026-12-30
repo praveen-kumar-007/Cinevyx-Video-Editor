@@ -10,11 +10,23 @@ import { type DbClient, type ExportTarget, findProblems, getPlatform } from '@ci
 import { type Lang, type MessageKey, isMessageKey } from './i18n';
 import { type AssetUi, type Notice, type ProjectSummary, selectProject, useStore } from './store';
 
+export type ExportFormat = 'mp4-avc' | 'webm-vp9' | 'mp4-av1' | 'webm-av1' | 'm4a-aac' | 'wav-pcm';
+
+/** Container and video codec of each export format. AV1 and VP9 need fewer bits than H.264 for the same picture. */
+export const FORMATS: Record<ExportFormat, { container: 'mp4' | 'webm' | 'm4a' | 'wav'; codec: 'avc' | 'vp9' | 'av1'; bits: number }> = {
+  'mp4-avc': { container: 'mp4', codec: 'avc', bits: 1 },
+  'webm-vp9': { container: 'webm', codec: 'vp9', bits: 0.7 },
+  'mp4-av1': { container: 'mp4', codec: 'av1', bits: 0.55 },
+  'webm-av1': { container: 'webm', codec: 'av1', bits: 0.55 },
+  'm4a-aac': { container: 'm4a', codec: 'avc', bits: 1 },
+  'wav-pcm': { container: 'wav', codec: 'avc', bits: 1 },
+};
+
 export interface ExportChoice {
   /** Length of the output's short side in pixels ("1080" means 1080p), or null for the canvas size. */
   shortSide: number | null;
   /** The last two are sound only. */
-  format: 'mp4-avc' | 'webm-vp9' | 'm4a-aac' | 'wav-pcm';
+  format: ExportFormat;
   /** Multiplier on the default bitrate: 1 is standard, 1.5 is high. */
   quality: number;
 }
@@ -111,6 +123,14 @@ class Controller {
       this.set({ booting: false });
     }
     window.addEventListener('pagehide', () => void this.saveNow());
+    // The sound device is started on the first interaction, not on the first Play, where its delay would be felt.
+    const warm = () => {
+      this.engine?.warmAudio();
+      window.removeEventListener('pointerdown', warm, true);
+      window.removeEventListener('keydown', warm, true);
+    };
+    window.addEventListener('pointerdown', warm, true);
+    window.addEventListener('keydown', warm, true);
   }
 
   notify(notice: Notice | null): void {
@@ -1075,9 +1095,9 @@ class Controller {
     const height = even(ch * scale);
     const fps = p.frameRate.n / p.frameRate.d;
     // About 0.13 bits per pixel per frame: 8 Mbit/s at 1080p30.
-    const videoBitrate = Math.round(Math.min(80_000_000, Math.max(800_000, width * height * fps * 0.13 * choice.quality)));
-    const container = ({ 'mp4-avc': 'mp4', 'webm-vp9': 'webm', 'm4a-aac': 'm4a', 'wav-pcm': 'wav' } as const)[choice.format];
-    return { container, videoCodec: choice.format === 'webm-vp9' ? 'vp9' : 'avc', width, height, videoBitrate, audioBitrate: 192_000 };
+    const f = FORMATS[choice.format];
+    const videoBitrate = Math.round(Math.min(400_000_000, Math.max(800_000, width * height * fps * 0.13 * choice.quality * f.bits)));
+    return { container: f.container, videoCodec: f.codec, width, height, videoBitrate, audioBitrate: 192_000 };
   }
 
   async export(choice: ExportChoice, forceAppStorage = false): Promise<void> {

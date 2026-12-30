@@ -9,7 +9,8 @@ export function getGpuDevice(): Promise<GPUDevice | null> {
     try {
       const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' });
       if (!adapter) return null;
-      const device = await adapter.requestDevice();
+      // Ask for the largest texture the hardware has (the default is 8192), so 8K and 16K frames fit.
+      const device = await adapter.requestDevice({ requiredLimits: { maxTextureDimension2D: adapter.limits.maxTextureDimension2D } });
       void device.lost.then((info) => {
         console.warn('[render] GPU device lost:', info.message);
         devicePromise = null;

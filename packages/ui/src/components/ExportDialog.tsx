@@ -1,6 +1,6 @@
 import { projectDuration, toSeconds } from '@cinevyx/core';
 import { useEffect, useState } from 'react';
-import { type ExportChoice, controller } from '../controller';
+import { type ExportChoice, FORMATS, controller } from '../controller';
 import { type MessageKey, useT } from '../i18n';
 import { useProject, useStore } from '../store';
 import { IconButton } from './Icon';
@@ -21,7 +21,8 @@ const PRESETS: Preset[] = [
   { id: 'custom', label: 'export.preset.custom', shortSide: null, quality: 1, wants: null },
 ];
 
-const SIZES = [2160, 1440, 1080, 720, 480];
+const SIZES = [8640, 4320, 2160, 1440, 1080, 720, 480];
+const SIZE_NAME: Record<number, string> = { 8640: '16K', 4320: '8K', 2160: '4K' };
 
 export function formatBytes(n: number): string {
   if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(2)} GB`;
@@ -58,10 +59,15 @@ export function ExportDialog() {
   const chosenFormat: ExportChoice['format'] | null = format ?? (canMp4 ? 'mp4-avc' : canWebm ? 'webm-vp9' : null);
   const canvasShort = Math.min(project.canvas.width, project.canvas.height);
   // Never upscale: a preset asking for more than the canvas has uses the canvas size.
-  const wantShort = presetId === 'custom' ? shortSide : preset.shortSide;
-  const choice: ExportChoice | null = chosenFormat
-    ? { format: chosenFormat, shortSide: wantShort && wantShort < canvasShort ? wantShort : null, quality: presetId === 'custom' ? quality : preset.quality }
-    : null;
+  const canvasLong = Math.max(project.canvas.width, project.canvas.height);
+  // What this device can really produce in the chosen format: limited by its encoder and by the largest picture its graphics hardware holds.
+  const encoderMax = chosenFormat ? caps.maxEncode[FORMATS[chosenFormat].codec] : 0;
+  const fits = (short: number) => short <= encoderMax && (short * canvasLong) / canvasShort <= caps.maxTexture;
+  const sizes = SIZES.filter((h) => h !== canvasShort && fits(h));
+  // Presets never enlarge the picture; a custom size may.
+  const wantShort = presetId === 'custom' ? (shortSide && fits(shortSide) ? shortSide : null) : preset.shortSide && preset.shortSide < canvasShort ? preset.shortSide : null;
+  const choice: ExportChoice | null = chosenFormat ? { format: chosenFormat, shortSide: wantShort, quality: presetId === 'custom' ? quality : preset.quality } : null;
+  const outShort = wantShort ?? canvasShort;
   const settings = choice ? controller.buildSettings(choice) : null;
   const durationSec = toSeconds(projectDuration(project));
   const shape = project.canvas.width > project.canvas.height ? 'wide' : project.canvas.width < project.canvas.height ? 'tall' : 'square';
@@ -135,8 +141,8 @@ export function ExportDialog() {
                   {t('export.size')}
                   <select className="cx-select" data-testid="export-size" value={shortSide ?? ''} onChange={(e) => setShortSide(e.target.value ? Number(e.target.value) : null)}>
                     <option value="">{t('export.canvasSize')} ({canvasShort}p)</option>
-                    {SIZES.filter((h) => h < canvasShort).map((h) => (
-                      <option key={h} value={h}>{h}p</option>
+                    {sizes.map((h) => (
+                      <option key={h} value={h}>{SIZE_NAME[h] ? `${SIZE_NAME[h]} (${h}p)` : `${h}p`}</option>
                     ))}
                   </select>
                 </label>
@@ -154,6 +160,8 @@ export function ExportDialog() {
               <select className="cx-select" data-testid="export-format" value={chosenFormat} onChange={(e) => setFormat(e.target.value as ExportChoice['format'])}>
                 {canMp4 && <option value="mp4-avc">MP4 (H.264)</option>}
                 {canWebm && <option value="webm-vp9">WebM (VP9)</option>}
+                {caps.encode.av1 && <option value="mp4-av1">MP4 (AV1)</option>}
+                {caps.encode.av1 && <option value="webm-av1">WebM (AV1)</option>}
                 {caps.encode.aac && <option value="m4a-aac">{t('export.audioOnly')} (M4A)</option>}
                 <option value="wav-pcm">{t('export.audioOnly')} (WAV)</option>
               </select>
@@ -166,6 +174,13 @@ export function ExportDialog() {
                 mb: Math.max(1, Math.round(((settings.videoBitrate + settings.audioBitrate) * durationSec) / 8 / 1e6)),
               })}
             </p>
+            {presetId === 'custom' && chosenFormat && FORMATS[chosenFormat].container !== 'm4a' && FORMATS[chosenFormat].container !== 'wav' && (
+              <>
+                {outShort > 2160 && <p data-testid="export-huge" className="mt-2 rounded-lg border border-warn/40 bg-warn/10 p-2 text-xs text-text">{t('export.huge')}</p>}
+                {outShort > canvasShort && <p className="mt-2 text-xs text-muted">{t('export.upscale', { p: canvasShort })}</p>}
+                {encoderMax < 8640 && <p className="mt-2 text-xs text-muted">{t('export.sizeLimit', { p: Math.max(0, ...SIZES.filter(fits), fits(canvasShort) ? canvasShort : 0) })}</p>}
+              </>
+            )}
             {st.phase === 'cancelled' && <p className="mt-2 text-xs text-muted">{t('export.cancelled')}</p>}
             <button type="button" data-testid="export-start" className="cx-btn-primary mt-4 w-full" disabled={durationSec === 0} onClick={() => choice && void controller.export(choice)}>
               {t('export.start')}

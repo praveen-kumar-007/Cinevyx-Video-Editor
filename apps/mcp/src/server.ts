@@ -200,13 +200,13 @@ function buildServer(): McpServer {
     'export_video',
     {
       title: 'Export video',
-      description: 'Renders the whole timeline to a video file at an absolute path on this computer. format mp4 (H.264 + AAC), webm (VP9 + Opus), or sound only as m4a or wav. shortSide is the output size, e.g. 1080 for 1080p; omit to use the canvas size.',
-      inputSchema: { outputPath: z.string(), format: z.enum(['mp4', 'webm', 'm4a', 'wav']).default('mp4'), shortSide: z.number().int().min(144).max(4320).optional(), quality: z.enum(['standard', 'high']).default('standard') },
+      description: 'Renders the whole timeline to a video file at an absolute path on this computer. format mp4 (H.264 + AAC), webm (VP9 + Opus), or sound only as m4a or wav. shortSide is the output size, e.g. 1080 for 1080p, 2160 for 4K, 4320 for 8K, 8640 for 16K; omit to use the canvas size. H.264 goes up to 4K on most computers; 8K needs webm or an AV1 format, and 16K needs AV1, is very slow and needs a lot of memory.',
+      inputSchema: { outputPath: z.string(), format: z.enum(['mp4', 'webm', 'mp4-av1', 'webm-av1', 'm4a', 'wav']).default('mp4'), shortSide: z.number().int().min(144).max(8640).optional(), quality: z.enum(['standard', 'high']).default('standard') },
     },
     ({ outputPath, format, shortSide, quality }) =>
       run(async () => {
         const path = session.checkPath(outputPath, false);
-        const r = await session.call<{ bytes: number }>('exportVideo', { mp4: 'mp4-avc', webm: 'webm-vp9', m4a: 'm4a-aac', wav: 'wav-pcm' }[format], shortSide ?? null, quality === 'high' ? 1.6 : 1);
+        const r = await session.call<{ bytes: number }>('exportVideo', { mp4: 'mp4-avc', webm: 'webm-vp9', 'mp4-av1': 'mp4-av1', 'webm-av1': 'webm-av1', m4a: 'm4a-aac', wav: 'wav-pcm' }[format], shortSide ?? null, quality === 'high' ? 1.6 : 1);
         await session.saveProduced(path, r.bytes);
         return text({ saved: path, ...r });
       }),

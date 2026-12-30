@@ -23,7 +23,8 @@
     "test:pwa": "pnpm build && playwright test --project=pwa",
     "mcp": "node apps/mcp/src/server.ts",
     "test:mcp": "node tests/mcp.test.mjs",
-    "test:ai": "playwright test --project=ai"
+    "test:ai": "playwright test --project=ai",
+    "test:heavy": "playwright test --project=heavy"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
