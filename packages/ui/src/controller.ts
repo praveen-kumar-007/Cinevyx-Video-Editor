@@ -506,6 +506,22 @@ class Controller {
     else this.edit({ type: 'addMarker', marker: { id: newId('m'), time: this.state.time, label: '', color: '#f0b354' } }, 'history.marker');
   }
 
+  /** A project keeps at least one video and one audio layer; every other layer can go. */
+  canRemoveTrack(trackId: Id): boolean {
+    const p = this.project;
+    const track = p?.tracks.find((t) => t.id === trackId);
+    if (!p || !track) return false;
+    return (track.kind !== 'video' && track.kind !== 'audio') || p.tracks.filter((t) => t.kind === track.kind).length > 1;
+  }
+
+  /** Removes a layer with everything on it. One undo brings it back. */
+  removeTrack(trackId: Id): void {
+    const track = this.project?.tracks.find((t) => t.id === trackId);
+    if (!track || !this.canRemoveTrack(trackId)) return;
+    const gone = new Set(track.clips.map((c) => c.id));
+    if (this.edit({ type: 'removeTrack', trackId }, 'history.remove-track')) this.set({ selection: this.state.selection.filter((id) => !gone.has(id)) });
+  }
+
   addTrack(kind: 'video' | 'audio'): void {
     const p = this.project;
     if (!p) return;

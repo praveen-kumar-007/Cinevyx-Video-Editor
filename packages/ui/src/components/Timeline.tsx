@@ -8,7 +8,7 @@ import { type MessageKey, type T, useT } from '../i18n';
 import { type AssetUi, useProject, useStore } from '../store';
 import { IconButton } from './Icon';
 
-const HEADER_W = 104;
+const HEADER_W = 130;
 const RULER_H = 26;
 const LANE_H: Record<Track['kind'], number> = { video: 58, audio: 44, text: 34, fx: 30 };
 const SNAP_PX = 8;
@@ -267,7 +267,7 @@ function buildDragCommand(
   return { cmd: { type: 'batch', commands }, label: opts.roll ? 'history.roll' : 'history.trim', snapLine };
 }
 
-function TrackHeader({ track, t }: { track: Track; t: T }) {
+function TrackHeader({ track, t, removable }: { track: Track; t: T; removable: boolean }) {
   const set = (patch: { muted?: boolean; hidden?: boolean; locked?: boolean }) => controller.edit({ type: 'setTrack', trackId: track.id, ...patch }, 'history.track');
   return (
     <div className="cx-track-header" style={{ width: HEADER_W, height: LANE_H[track.kind] }}>
@@ -278,6 +278,8 @@ function TrackHeader({ track, t }: { track: Track; t: T }) {
         <IconButton icon={track.hidden ? 'eyeOff' : 'eye'} size={15} label={t('tl.hide')} active={track.hidden} onClick={() => set({ hidden: !track.hidden })} />
       )}
       <IconButton icon={track.locked ? 'lock' : 'unlock'} size={15} label={t('tl.lock')} active={track.locked} onClick={() => set({ locked: !track.locked })} />
+      {/* One undo brings the layer and its clips back, so no confirmation is asked. */}
+      <IconButton icon="trash" size={15} testId="remove-track" label={removable ? t('tl.removeTrack') : t('tl.removeTrack.last')} disabled={!removable} onClick={() => controller.removeTrack(track.id)} />
     </div>
   );
 }
@@ -504,7 +506,7 @@ export function Timeline() {
           {rows.map((track) => (
             <div key={track.id} className="flex" style={{ height: LANE_H[track.kind] }}>
               <div className="sticky left-0 z-[36]">
-                <TrackHeader track={track} t={t} />
+                <TrackHeader track={track} t={t} removable={controller.canRemoveTrack(track.id)} />
               </div>
               <div
                 data-track-id={track.id}
