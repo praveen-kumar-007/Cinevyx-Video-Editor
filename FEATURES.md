@@ -2,28 +2,28 @@
 
 Status words: **done** (built and tested on that platform), **partial** (works with stated gaps,
 or built but not yet tested there), **none** (not started). M = planned milestone.
-Last updated: 2026-12-30 (project start: nothing is built yet).
+Last updated: 2026-12-30 (Milestone 0 complete on Web and Windows; Android built but not device-tested).
 
 | Feature | M | Web | Windows | Android | Notes |
 |---|---|---|---|---|---|
 | **Foundation** | | | | | |
-| Decode, preview, export one clip (proof) | 0 | none | none | none | |
-| Capability detection with explanations | 0 | none | none | none | |
-| SQLite on OPFS project database | 0 | none | none | none | |
+| Decode, preview, export one clip (proof) | 0 | done | done | partial | Web: 13 Playwright tests incl. ffprobe and preview-vs-export frame match. Windows: same checks in the packaged .exe. Android: .apk and .aab build; not yet run on a device (none connected, emulator acceleration off) |
+| Capability detection with explanations | 0 | done | done | partial | Android untested on a device |
+| SQLite on OPFS project database | 0 | done | done | partial | Persists across restarts (verified on Windows). Android untested on a device |
 | PWA install and offline use | 1 | none | n/a | n/a | |
-| English and Hindi interface | 1 | none | none | none | |
+| English and Hindi interface | 1 | partial | partial | partial | Proof screen only; both languages tested |
 | **A. Editing** | | | | | |
 | Media import and library | 1 | none | none | none | |
 | Multiple video and audio tracks | 1 | none | none | none | |
 | Text, sticker, effect, adjustment tracks | 2-3 | none | none | none | |
-| Split, trim | 1 | none | none | none | |
-| Ripple, roll, slip, slide | 1 | none | none | none | |
-| Magnetic snapping | 1 | none | none | none | |
-| Markers | 1 | none | none | none | |
+| Split, trim | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
+| Ripple, roll, slip, slide | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
+| Magnetic snapping | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
+| Markers | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
 | Grouping | 2 | none | none | none | |
 | Compound clips | 2 | none | none | none | |
 | Multicam | 3 | none | none | none | |
-| Undo and redo for every edit | 1 | none | none | none | |
+| Undo and redo for every edit | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet. A batch undoes as one step |
 | Keyframes on every property | 2 | none | none | none | |
 | Bezier graph editor | 2 | none | none | none | |
 | Speed 0.1x to 100x | 2 | none | none | none | |
@@ -101,8 +101,8 @@ Last updated: 2026-12-30 (project start: nothing is built yet).
 | Voice cloning with consent check | 5 | none | none | none | |
 | Optional proxy for blocked browser calls | 5 | none | n/a | n/a | |
 | **G. Export** | | | | | |
-| MP4 H.264 | 1 | none | none | none | |
-| WebM (VP9, AV1) | 1 | none | none | none | |
+| MP4 H.264 | 1 | partial | partial | partial | Single clip only so far. Verified with ffprobe on Web and Windows |
+| WebM (VP9, AV1) | 1 | partial | partial | partial | VP9 + Opus single clip verified on Web; AV1 not yet offered |
 | HEVC, AV1 in MP4 | 6 | none | none | none | Where the device supports it |
 | MOV, ProRes | 6 | none | none | none | ProRes: Windows only (native FFmpeg) |
 | GIF | 6 | none | none | none | |
@@ -111,10 +111,10 @@ Last updated: 2026-12-30 (project start: nothing is built yet).
 | Up to 4K60 | 6 | none | none | none | |
 | 8K | 6 | n/a | none | n/a | Capable Windows PCs only |
 | Presets (YouTube, Reels, Shorts, Facebook) | 1 | none | none | none | |
-| Hardware encoders NVENC, QSV, AMF | 6 | n/a | none | n/a | AMF cannot be tested on this PC |
+| Hardware encoders NVENC, QSV, AMF | 6 | n/a | partial | n/a | Bundled FFmpeg finds working NVENC and QSV encoders on this PC; not yet used for export. AMF cannot be tested here |
 | Batch queue | 6 | n/a | none | n/a | |
 | Background export (foreground service) | 6 | n/a | n/a | none | |
-| System share sheet | 6 | none | none | none | |
+| System share sheet | 6 | none | none | partial | Android: Kotlin save-to-Movies and share plugin written and compiled; untested on a device |
 | **Beyond** | | | | | |
 | Chat editor with plan and single undo | 5 | none | none | none | |
 | Edit by transcript | 5 | none | none | none | |
@@ -123,7 +123,7 @@ Last updated: 2026-12-30 (project start: nothing is built yet).
 | Version history and side-by-side compare | 6 | none | none | none | |
 | Templates with replaceable media | 6 | none | none | none | |
 | Brand kits | 6 | none | none | none | |
-| Portable .cinevyx file across platforms | 1 | none | none | none | |
+| Portable .cinevyx file across platforms | 1 | partial | partial | partial | Versioned JSON format with round-trip test; no packaging with media yet |
 | Plug-in loading | 6 | none | none | none | |
 | **Design** | | | | | |
 | Desktop layout with resizable panels | 1 | none | none | n/a | |

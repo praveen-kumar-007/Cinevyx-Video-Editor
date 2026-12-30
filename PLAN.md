@@ -153,6 +153,30 @@ phone sizes, ffprobe checks of exports, a FEATURES.md update and a git commit.
 6. **Finish**: templates, brand kits, plug-in loading, native export speed, batch queue, signed
    installers, user guide.
 
+## 7a. Milestone 0 result (2026-12-30)
+
+| Platform | Result |
+|---|---|
+| Web (Chrome) | Proven. Open, preview, play, frame-step, export MP4 (H.264 + AAC) and WebM (VP9 + Opus). ffprobe confirms codec, size, frame rate, exact frame count and A/V start within one frame. Exported frame matches the preview frame. WebGL2 fallback matches WebGPU within 2/255. SQLite on OPFS persists. Cross-origin isolated |
+| Windows (.exe) | Proven on the packaged app. Same checks, WebGPU on the NVIDIA GPU, bundled FFprobe verifies exports, working encoders found: h264_nvenc, hevc_nvenc, h264_qsv, hevc_qsv, h264_mf. Installer: 177 MB, unsigned |
+| Android (.apk, .aab) | Builds (debug .apk 7 MB, release .aab 3.6 MB unsigned). Not run: no phone connected, and the emulator needs "Windows Hypervisor Platform", which is off on this PC |
+
+Stack problems found and settled:
+
+- **Shader translation**: decided on hand-paired WGSL and GLSL with a pixel-parity test, not a
+  build-time translator. Simpler, no extra dependency, and the test catches drift.
+- **ffmpeg.wasm** is GPL: not used (section 4).
+- **Electron pinned to 45.8.2**: pnpm's release-age guard rejected 45.8.3 (published that day).
+- **Save dialog on Windows**: the app uses the browser save picker inside Electron. It cannot be
+  clicked by automated tests, so "export straight to a chosen file" is verified by hand only.
+  Milestone 6 replaces it with a native stream to disk, which is also what native FFmpeg
+  export needs.
+- **Android WebView isolation**: headers are sent, but whether the WebView reports
+  `crossOriginIsolated` is unknown until a phone test. If not, multi-threaded WASM is
+  unavailable there and local AI will use WebGPU or native code on Android.
+- **WebGPU adapter choice**: Chrome on Windows ignores the high-performance hint and picked the
+  Intel GPU; the Windows app forces the NVIDIA GPU.
+
 ## 8. Testing
 
 - Vitest for core (time maths, commands, ripple/roll/slip/slide, migrations) and engine units.
