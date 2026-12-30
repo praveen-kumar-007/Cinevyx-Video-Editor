@@ -22,7 +22,8 @@ export interface MediaInfo {
 export type VideoCodecChoice = 'avc' | 'hevc' | 'vp9' | 'av1';
 
 export interface ExportSettings {
-  container: 'mp4' | 'webm';
+  /** `m4a` and `wav` are sound only. */
+  container: 'mp4' | 'webm' | 'm4a' | 'wav';
   videoCodec: VideoCodecChoice;
   width: number;
   height: number;
@@ -64,6 +65,8 @@ export type EngineCall =
   | { type: 'export'; settings: ExportSettings; handle: FileSystemFileHandle }
   /** The timeline's mixed sound between two times, as mono samples at `rate` (for speech recognition). */
   | { type: 'mixAudio'; fromSec: number; toSec: number; rate: 16000 }
+  /** Integrated loudness of one clip's sound, in LUFS (-Infinity for silence). */
+  | { type: 'clipLoudness'; clipId: Id }
   | { type: 'fxSelfTest' }
   | { type: 'fxThumbnails'; t: Rational };
 
@@ -76,6 +79,7 @@ export interface EngineReplies {
   waveform: Waveform;
   export: ExportResult;
   mixAudio: Float32Array;
+  clipLoudness: number;
   fxSelfTest: FxTestResult[];
   fxThumbnails: FxThumbnails;
 }

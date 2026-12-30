@@ -1,7 +1,7 @@
 import type { Rational } from './time';
 
 /** Bump when the saved shape changes, and add a migration in project-io.ts. */
-export const FORMAT_VERSION = 5;
+export const FORMAT_VERSION = 6;
 
 export type Id = string;
 /** `fx` tracks hold adjustment clips, whose effects apply to everything drawn beneath them. */
@@ -114,6 +114,28 @@ interface ClipBase {
   blend: BlendMode;
 }
 
+/** Sound processing of one clip. The defaults change nothing. Levels are in decibels. */
+export interface AudioSettings {
+  /** Lengths of the fade at each end of the clip. */
+  fadeIn: Rational;
+  fadeOut: Rational;
+  /** Three-band equaliser: bass (200 Hz shelf), presence (1 kHz bell), treble (4 kHz shelf). -12 to +12. */
+  eqLow: number;
+  eqMid: number;
+  eqHigh: number;
+  /** Evens out loud and quiet parts: above the threshold, level rises only 1 dB for every `ratio` dB. */
+  compressor: boolean;
+  compThreshold: number;
+  compRatio: number;
+  /** Mutes what is quieter than the threshold (room hiss between words). */
+  gate: boolean;
+  gateThreshold: number;
+}
+
+export const defaultAudio = (): AudioSettings => ({
+  fadeIn: { n: 0, d: 1 }, fadeOut: { n: 0, d: 1 }, eqLow: 0, eqMid: 0, eqHigh: 0, compressor: false, compThreshold: -20, compRatio: 4, gate: false, gateThreshold: -50,
+});
+
 export interface MediaClip extends ClipBase {
   kind: 'media';
   assetId: Id;
@@ -121,6 +143,7 @@ export interface MediaClip extends ClipBase {
   sourceIn: Rational;
   /** Gain: 1 is unchanged, 2 is double. Used on audio tracks. */
   volume: Anim;
+  audio: AudioSettings;
   /** Playback rate: 2 plays twice as fast. The clip covers `duration * speed` of its source. */
   speed: Rational;
   /** Plays the covered part of the source backwards. */
@@ -203,7 +226,7 @@ export const defaultText = (content: string): TextProps => ({
 });
 
 export function makeMediaClip(init: { id: Id; assetId: Id; start: Rational; duration: Rational; sourceIn: Rational; linkId?: Id | null }): MediaClip {
-  return { kind: 'media', id: init.id, assetId: init.assetId, start: init.start, duration: init.duration, sourceIn: init.sourceIn, linkId: init.linkId ?? null, transform: defaultTransform(), effects: [], transitionIn: null, blend: 'normal', volume: { v: 1 }, speed: { n: 1, d: 1 }, reverse: false, freeze: false };
+  return { kind: 'media', id: init.id, assetId: init.assetId, start: init.start, duration: init.duration, sourceIn: init.sourceIn, linkId: init.linkId ?? null, transform: defaultTransform(), effects: [], transitionIn: null, blend: 'normal', volume: { v: 1 }, audio: defaultAudio(), speed: { n: 1, d: 1 }, reverse: false, freeze: false };
 }
 
 export function makeTextClip(init: { id: Id; start: Rational; duration: Rational; content: string }): TextClip {

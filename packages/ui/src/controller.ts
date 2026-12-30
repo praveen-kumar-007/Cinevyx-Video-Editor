@@ -13,7 +13,8 @@ import { type AssetUi, type Notice, type ProjectSummary, selectProject, useStore
 export interface ExportChoice {
   /** Length of the output's short side in pixels ("1080" means 1080p), or null for the canvas size. */
   shortSide: number | null;
-  format: 'mp4-avc' | 'webm-vp9';
+  /** The last two are sound only. */
+  format: 'mp4-avc' | 'webm-vp9' | 'm4a-aac' | 'wav-pcm';
   /** Multiplier on the default bitrate: 1 is standard, 1.5 is high. */
   quality: number;
 }
@@ -816,6 +817,39 @@ class Controller {
     return this.cutSpans([[first.start, Math.max(end, last.end)]], 'history.transcript').count > 0;
   }
 
+  /**
+   * Sets a clip's volume so its loudness matches a target (-14 LUFS is what YouTube, Instagram
+   * and most platforms play at). Returns the loudness that was measured, or null if it was silent.
+   */
+  async normaliseLoudness(clipId: Id, target = -14): Promise<number | null> {
+    const p = this.project;
+    const clip = p ? findClip(p, clipId)?.clip : null;
+    if (!p || !this.engine || !clip || clip.kind !== 'media') return null;
+    this.set({ busy: 'audio.measuring' });
+    try {
+      const measured = await this.engine.clipLoudness(clipId);
+      if (!Number.isFinite(measured)) {
+        this.info('audio.silent');
+        return null;
+      }
+      // The gain that brings the clip itself to the target, whatever its volume was before.
+      const gain = Math.min(4, Math.max(0.05, 10 ** ((target - measured) / 20)));
+      const keys = clip.volume.keys;
+      const scale = gain / Math.max(0.0001, keys?.length ? Math.max(...keys.map((k) => k.v)) : 1);
+      const cmds: Command[] = keys?.length
+        ? keys.map((k) => ({ type: 'setProp' as const, clipId, prop: 'volume' as const, value: Math.min(4, k.v * scale), at: add(clip.start, k.t) }))
+        : [{ type: 'setProp', clipId, prop: 'volume', value: gain, at: clip.start }];
+      this.edit({ type: 'batch', commands: cmds }, 'history.normalise');
+      this.info('audio.normalised', { from: measured.toFixed(1), to: target });
+      return measured;
+    } catch (err) {
+      this.notify(toNotice(err));
+      return null;
+    } finally {
+      this.set({ busy: null });
+    }
+  }
+
   /** The project's captions as subtitle text. */
   subtitleText(format: 'srt' | 'vtt' | 'ass'): string {
     const cues = this.project ? captionCues(this.project) : [];
@@ -1042,7 +1076,8 @@ class Controller {
     const fps = p.frameRate.n / p.frameRate.d;
     // About 0.13 bits per pixel per frame: 8 Mbit/s at 1080p30.
     const videoBitrate = Math.round(Math.min(80_000_000, Math.max(800_000, width * height * fps * 0.13 * choice.quality)));
-    return { container: choice.format === 'mp4-avc' ? 'mp4' : 'webm', videoCodec: choice.format === 'mp4-avc' ? 'avc' : 'vp9', width, height, videoBitrate, audioBitrate: 192_000 };
+    const container = ({ 'mp4-avc': 'mp4', 'webm-vp9': 'webm', 'm4a-aac': 'm4a', 'wav-pcm': 'wav' } as const)[choice.format];
+    return { container, videoCodec: choice.format === 'webm-vp9' ? 'vp9' : 'avc', width, height, videoBitrate, audioBitrate: 192_000 };
   }
 
   async export(choice: ExportChoice, forceAppStorage = false): Promise<void> {
@@ -1051,7 +1086,7 @@ class Controller {
     if (!this.engine || !p || !settings) return;
     const safe = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'cinevyx';
     const name = `${safe}.${settings.container}`;
-    const mime = settings.container === 'mp4' ? 'video/mp4' : 'video/webm';
+    const mime = { mp4: 'video/mp4', webm: 'video/webm', m4a: 'audio/mp4', wav: 'audio/wav' }[settings.container];
     let target: ExportTarget | null;
     try {
       target = forceAppStorage ? await this.appStorageTarget(name) : await this.platform.createExportTarget(name, mime);

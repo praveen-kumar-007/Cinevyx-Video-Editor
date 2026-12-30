@@ -83,6 +83,7 @@ set `CINEVYX_MCP_ROOTS` first.
 | `add_text` | Title or caption, Hindi included |
 | `list_effects`, `apply_effect`, `set_transition` | The effects, filters and transitions library |
 | `generate_captions`, `export_subtitles`, `import_subtitles` | Captions from speech on this computer with word highlighting; SRT, VTT and ASS files |
+| `normalize_loudness` | Measure a clip's loudness and set it to the level platforms play at |
 | `remove_silences`, `get_transcript` | Cut quiet stretches automatically; read the word-by-word transcript to cut by what was said |
 | `preview_frame` | The rendered picture at a time, so the assistant can check its work |
 | `export_video` | MP4 (H.264) or WebM (VP9) to a path |

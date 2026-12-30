@@ -424,6 +424,81 @@ function SpeedSettings({ clip }: { clip: MediaClip }) {
   );
 }
 
+const EQ_PRESETS: { key: 'flat' | 'voice' | 'warm' | 'bright' | 'phone'; low: number; mid: number; high: number }[] = [
+  { key: 'flat', low: 0, mid: 0, high: 0 },
+  { key: 'voice', low: -4, mid: 3, high: 4 },
+  { key: 'warm', low: 5, mid: 0, high: -3 },
+  { key: 'bright', low: -2, mid: 1, high: 6 },
+  { key: 'phone', low: -12, mid: 8, high: -12 },
+];
+
+/** Fades, tone, dynamics and loudness of a sound clip. */
+function AudioSettingsPanel({ clip, trackName }: { clip: MediaClip; trackName: string }) {
+  const t = useT();
+  const project = useProject()!;
+  const busy = useStore((s) => s.busy);
+  const last = useRef<Command | null>(null);
+  const a = clip.audio;
+  const fps = project.frameRate.n / project.frameRate.d;
+  const live = (audio: Partial<MediaClip['audio']>) => {
+    last.current = { type: 'setAudio', clipId: clip.id, audio };
+    controller.setDraft(last.current);
+  };
+  const commit = () => {
+    if (last.current) controller.commitDraft(last.current, 'history.audio');
+    last.current = null;
+  };
+  const now = (audio: Partial<MediaClip['audio']>) => controller.edit({ type: 'setAudio', clipId: clip.id, audio }, 'history.audio');
+  const maxFade = Math.max(1, Math.floor(Math.min(5, toSeconds(clip.duration) / 2) * fps));
+  const slider = (label: string, value: number, min: number, max: number, step: number, set: (v: number) => void, testId?: string) => (
+    <Field label={label}>
+      <input type="range" className="cx-range" data-testid={testId} min={min} max={max} step={step} value={value} onChange={(e) => set(Number(e.target.value))} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+    </Field>
+  );
+  const dB = (v: number) => `${v > 0 ? '+' : ''}${v} dB`;
+  return (
+    <div className="flex flex-col gap-2" data-testid="audio-settings">
+      <h3 className="cx-panel-title">{t('audio.title')} · {trackName}</h3>
+      <div className="grid grid-cols-2 gap-2">
+        {slider(`${t('audio.fadeIn')} · ${toSeconds(a.fadeIn).toFixed(1)} s`, Math.round(toSeconds(a.fadeIn) * fps), 0, maxFade, 1, (v) => live({ fadeIn: div(rat(v), project.frameRate) }), 'fade-in')}
+        {slider(`${t('audio.fadeOut')} · ${toSeconds(a.fadeOut).toFixed(1)} s`, Math.round(toSeconds(a.fadeOut) * fps), 0, maxFade, 1, (v) => live({ fadeOut: div(rat(v), project.frameRate) }), 'fade-out')}
+      </div>
+      <p className="text-[11px] font-medium text-muted">{t('audio.eq')}</p>
+      <div className="grid grid-cols-5 gap-1">
+        {EQ_PRESETS.map((p) => (
+          <button key={p.key} type="button" data-testid={`eq-${p.key}`} className={`cx-chip px-0 text-[10px] ${a.eqLow === p.low && a.eqMid === p.mid && a.eqHigh === p.high ? 'cx-chip-on' : ''}`} onClick={() => now({ eqLow: p.low, eqMid: p.mid, eqHigh: p.high })}>
+            {t(`audio.preset.${p.key}`)}
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-3 gap-2">
+        {slider(`${t('audio.low')} ${dB(a.eqLow)}`, a.eqLow, -12, 12, 1, (v) => live({ eqLow: v }))}
+        {slider(`${t('audio.mid')} ${dB(a.eqMid)}`, a.eqMid, -12, 12, 1, (v) => live({ eqMid: v }))}
+        {slider(`${t('audio.high')} ${dB(a.eqHigh)}`, a.eqHigh, -12, 12, 1, (v) => live({ eqHigh: v }))}
+      </div>
+      <label className="flex items-center gap-2 text-xs text-text">
+        <input type="checkbox" data-testid="compressor" className="h-4 w-4 accent-accent" checked={a.compressor} onChange={(e) => now({ compressor: e.target.checked })} />
+        {t('audio.compressor')}
+      </label>
+      {a.compressor && (
+        <div className="grid grid-cols-2 gap-2">
+          {slider(`${t('audio.threshold')} ${a.compThreshold} dB`, a.compThreshold, -50, -5, 1, (v) => live({ compThreshold: v }))}
+          {slider(`${t('audio.ratio')} ${a.compRatio}:1`, a.compRatio, 1.5, 12, 0.5, (v) => live({ compRatio: v }))}
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-xs text-text">
+        <input type="checkbox" data-testid="gate" className="h-4 w-4 accent-accent" checked={a.gate} onChange={(e) => now({ gate: e.target.checked })} />
+        {t('audio.gate')}
+      </label>
+      {a.gate && slider(`${t('audio.gateLevel')} ${a.gateThreshold} dB`, a.gateThreshold, -70, -20, 1, (v) => live({ gateThreshold: v }))}
+      <button type="button" data-testid="normalise" className="cx-btn-ghost" disabled={busy !== null} onClick={() => void controller.normaliseLoudness(clip.id)}>
+        {busy === 'audio.measuring' ? t(busy) : t('audio.normalise')}
+      </button>
+      <p className="text-[11px] text-muted">{t('audio.limiter')}</p>
+    </div>
+  );
+}
+
 function ClipSettings() {
   const t = useT();
   const project = useProject()!;
@@ -472,7 +547,10 @@ function ClipSettings() {
         </div>
       )}
       {audible.slice(0, 2).map(({ clip, track }) => (
-        <PropSlider key={clip.id} clip={clip} prop="volume" label={`${t('insp.volume')} · ${track.name}`} min={0} max={200} step={1} scale={100} show={pct} />
+        <div key={clip.id} className="flex flex-col gap-3">
+          <PropSlider clip={clip} prop="volume" label={`${t('insp.volume')} · ${track.name}`} min={0} max={400} step={1} scale={100} show={pct} />
+          {clip.kind === 'media' && !clip.reverse && !clip.freeze && <AudioSettingsPanel clip={clip} trackName={track.name} />}
+        </div>
       ))}
     </div>
   );

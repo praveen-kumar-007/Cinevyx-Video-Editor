@@ -396,6 +396,19 @@ describe('speed, reverse and freeze', () => {
   });
 });
 
+describe('sound settings', () => {
+  it('sets fades, equaliser and dynamics; fades never overlap or exceed the clip', () => {
+    let { p } = fixture(); // aa is 4 s long
+    p = run(p, { type: 'setAudio', clipId: 'aa', audio: { fadeIn: S(1), eqLow: 4, compressor: true } });
+    let c = findClip(p, 'aa')!.clip;
+    expect(c.kind === 'media' && [toSeconds(c.audio.fadeIn), c.audio.eqLow, c.audio.compressor, c.audio.gate]).toEqual([1, 4, true, false]);
+    p = run(p, { type: 'setAudio', clipId: 'aa', audio: { fadeOut: S(99) } });
+    c = findClip(p, 'aa')!.clip;
+    expect(c.kind === 'media' && toSeconds(c.audio.fadeIn) + toSeconds(c.audio.fadeOut)).toBeLessThanOrEqual(4);
+    expect(() => run(p, { type: 'setAudio', clipId: 'aa', audio: { fadeIn: S(-1) } })).toThrow(/negative/);
+  });
+});
+
 describe('history', () => {
   it('undoes and redoes, and a batch is one step', () => {
     const { p } = fixture();
@@ -442,7 +455,8 @@ describe('project file', () => {
       ],
     };
     const p = parseProject(JSON.stringify(v1));
-    expect(p.formatVersion).toBe(5);
+    expect(p.formatVersion).toBe(6);
+    expect(p.tracks[0]!.clips[0]!.kind === 'media' && p.tracks[0]!.clips[0]!.audio.eqMid).toBe(0);
     expect(p.tracks[0]!.clips[0]).toMatchObject({ blend: 'normal', speed: { n: 1, d: 1 }, reverse: false, freeze: false });
     expect(p.tracks[0]!.clips[0]!.effects).toEqual([]);
     expect(p.tracks[0]!.clips[0]!.transitionIn).toBeNull();

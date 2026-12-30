@@ -434,6 +434,15 @@ async function handleCall(msg: EngineCall): Promise<{ value: EngineReplies[Engin
       const w = await waveform(msg.assetId, msg.bucketsPerSecond);
       return { value: w, transfer: [w.peaks.buffer] };
     }
+    case 'clipLoudness': {
+      const m = new Mixer(assets);
+      m.setProject(project);
+      try {
+        return { value: await m.clipLoudness(msg.clipId) };
+      } finally {
+        m.reset();
+      }
+    }
     case 'mixAudio': {
       const audio = await mixAudio(msg.fromSec, msg.toSec);
       return { value: audio, transfer: [audio.buffer] };

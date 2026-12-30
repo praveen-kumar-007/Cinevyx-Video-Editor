@@ -154,10 +154,12 @@ export function ExportDialog() {
               <select className="cx-select" data-testid="export-format" value={chosenFormat} onChange={(e) => setFormat(e.target.value as ExportChoice['format'])}>
                 {canMp4 && <option value="mp4-avc">MP4 (H.264)</option>}
                 {canWebm && <option value="webm-vp9">WebM (VP9)</option>}
+                {caps.encode.aac && <option value="m4a-aac">{t('export.audioOnly')} (M4A)</option>}
+                <option value="wav-pcm">{t('export.audioOnly')} (WAV)</option>
               </select>
             </label>
             <p data-testid="export-summary" className="mt-3 text-xs text-muted">
-              {t('export.summary', {
+              {(chosenFormat === 'm4a-aac' || chosenFormat === 'wav-pcm') ? t('export.audioOnly') : t('export.summary', {
                 w: settings.width,
                 h: settings.height,
                 fps: Number((project.frameRate.n / project.frameRate.d).toFixed(2)),

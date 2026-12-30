@@ -101,7 +101,7 @@ export function brightness(a: Shot): number {
 }
 
 /** Exports to app storage (no save dialog), copies the file out of the browser, returns its path. */
-export async function exportToDisk(page: Page, format: 'mp4-avc' | 'webm-vp9', shortSide: number | null, saveAs: string): Promise<string> {
+export async function exportToDisk(page: Page, format: 'mp4-avc' | 'webm-vp9' | 'm4a-aac' | 'wav-pcm', shortSide: number | null, saveAs: string): Promise<string> {
   void app(page, ({ controller }, c) => controller.export(c, true), { format, shortSide, quality: 1 });
   const done = async () => (await app(page, ({ useStore }) => useStore.getState().exportState.phase)) === 'done';
   await expect
@@ -145,4 +145,20 @@ export function meanVolumeDb(path: string, from: number, to: number): number {
 export function ffmpegFrame(path: string, sec: number, w: number, h: number): Shot {
   const pixels = execFileSync(FFMPEG, ['-v', 'error', '-ss', String(sec), '-i', path, '-frames:v', '1', '-vf', `scale=${w}:${h}`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'], { maxBuffer: 64 << 20 });
   return { width: w, height: h, pixels };
+}
+
+/** Loudness of a file's sound in LUFS, measured by FFmpeg's own EBU R128 meter (independent of Cinevyx). */
+export function loudnessLufs(path: string): number {
+  const r = spawnSync(FFMPEG, ['-hide_banner', '-nostats', '-i', path, '-vn', '-af', 'ebur128', '-f', 'null', '-'], { encoding: 'utf8' });
+  const all = [...r.stderr.matchAll(/I:\s*(-?[\d.]+) LUFS/g)];
+  if (all.length === 0) throw new Error(`ebur128 gave no result: ${r.stderr.slice(-300)}`);
+  return Number(all[all.length - 1]![1]);
+}
+
+/** Highest sample peak of a file's sound, in dB below full scale. */
+export function peakDb(path: string): number {
+  const r = spawnSync(FFMPEG, ['-hide_banner', '-i', path, '-vn', '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' });
+  const m = /max_volume:\s*(-?[\d.]+) dB/.exec(r.stderr);
+  if (!m) throw new Error('volumedetect gave no result');
+  return Number(m[1]);
 }

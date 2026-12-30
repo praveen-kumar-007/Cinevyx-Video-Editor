@@ -64,6 +64,25 @@ function drawClip(canvas: HTMLCanvasElement, clip: Clip, ui: AssetUi | undefined
       const h = Math.max(1, Math.min(1, peak * gain) * (height - 6));
       c.fillRect(x, mid - h / 2, 1, h);
     }
+    // Fades are drawn as darkened wedges at the ends of the clip.
+    const clipW = toSeconds(clip.duration) * zoom;
+    const fin = toSeconds(clip.audio.fadeIn) * zoom;
+    const fout = toSeconds(clip.audio.fadeOut) * zoom;
+    c.fillStyle = 'rgba(13,15,20,0.7)';
+    if (fin > 1) {
+      c.beginPath();
+      c.moveTo(-from, 0);
+      c.lineTo(fin - from, 0);
+      c.lineTo(-from, height);
+      c.fill();
+    }
+    if (fout > 1) {
+      c.beginPath();
+      c.moveTo(clipW - from, 0);
+      c.lineTo(clipW - fout - from, 0);
+      c.lineTo(clipW - from, height);
+      c.fill();
+    }
   }
 }
 

@@ -15,7 +15,7 @@ export function installPageApi(): void {
   };
   const sec = (r: { n: number; d: number }) => Math.round((r.n / r.d) * 10000) / 10000;
   const toTime = (s: number) => core.snapToFrame(core.fromSeconds(Math.max(0, s)), project().frameRate);
-  const TIME_KEYS = new Set(['start', 'duration', 'sourceIn', 'at', 'to', 'time']);
+  const TIME_KEYS = new Set(['start', 'duration', 'sourceIn', 'at', 'to', 'time', 'fadeIn', 'fadeOut']);
 
   /** Turns seconds written as numbers into the fractions the editor uses, wherever a command expects a time. */
   const convert = (v: any, key = ''): any => {
@@ -37,7 +37,7 @@ export function installPageApi(): void {
     start: sec(c.start),
     end: sec(core.clipEnd(c)),
     duration: sec(c.duration),
-    ...(c.kind === 'media' ? { assetId: c.assetId, sourceIn: sec(c.sourceIn), speed: sec(c.speed), reverse: c.reverse, freeze: c.freeze, volume: anim(c.volume) } : {}),
+    ...(c.kind === 'media' ? { assetId: c.assetId, sourceIn: sec(c.sourceIn), speed: sec(c.speed), reverse: c.reverse, freeze: c.freeze, volume: anim(c.volume), audio: { ...c.audio, fadeIn: sec(c.audio.fadeIn), fadeOut: sec(c.audio.fadeOut) } } : {}),
     ...(c.kind === 'text' ? { text: c.text } : {}),
     linkId: c.linkId,
     blend: c.blend,
@@ -209,6 +209,11 @@ export function installPageApi(): void {
         throw new Error(n?.kind === 'error' ? `Captions could not be made${n.vars?.msg ? `: ${n.vars.msg}` : ''}` : 'No speech was found on the timeline.');
       }
       return { captions: core.captionCues(project()), note: 'Each caption is a text clip on a new track; change wording or style with the edit tool (setText).' };
+    },
+    async normalise(clipId: string, target: number) {
+      const measured = await controller.normaliseLoudness(clipId, target);
+      if (measured === null) throw new Error('That clip has no sound to measure (or is not a sound clip).');
+      return { measuredLufs: Math.round(measured * 10) / 10, targetLufs: target, clip: describeClip(core.findClip(project(), clipId).clip) };
     },
     async removeSilences(thresholdDb: number, minSilence: number) {
       project();

@@ -1,7 +1,22 @@
 import { type Id, type Project, evalAnim, rat, sub, toSeconds } from '@cinevyx/core';
 import type { AudioSample, AudioSampleSink } from 'mediabunny';
 import type { MediaReader } from '../media/reader';
+import { ClipChain, Limiter, LoudnessMeter, chainIsNeutral } from '../audio/dsp';
 import { MIX_RATE } from '../protocol';
+
+/** How a stretch of a clip is shaped on its way into the mix. */
+export interface Shape {
+  /** Volume at the first and last sample (ramped in between). */
+  gain0: number;
+  gain1: number;
+  /** Position of the first sample inside the clip, and the clip's length, in mix frames. */
+  posInClip: number;
+  clipFrames: number;
+  fadeInFrames: number;
+  fadeOutFrames: number;
+  /** Equaliser and dynamics for this clip, or null when it has none. */
+  chain: ClipChain | null;
+}
 
 /**
  * Reads one clip's audio in order and resamples it to the mix rate. Output frame k corresponds
@@ -75,22 +90,34 @@ class ClipAudio {
     }
   }
 
-  /** Adds the next `n` output frames into the mix buffers at `offset`, with gain ramping from `gain0` to `gain1`. */
-  async readInto(outL: Float32Array, outR: Float32Array, offset: number, n: number, gain0: number, gain1: number): Promise<void> {
+  /** Adds the next `n` output frames into the mix buffers at `offset`, processed and faded as `shape` says. */
+  async readInto(outL: Float32Array, outR: Float32Array, offset: number, n: number, shape: Shape): Promise<void> {
     const ratio = (this.srcRate / MIX_RATE) * this.speed;
     const base = this.startSec * this.srcRate;
     const lastPos = base + (this.produced + n - 1) * ratio;
     await this.fill(Math.floor(lastPos) + 2);
     const { left, right, bufStart, bufLen } = this;
+    const tl = new Float32Array(n);
+    const tr = new Float32Array(n);
     for (let k = 0; k < n; k++) {
       const pos = base + (this.produced + k) * ratio - bufStart;
       const i = Math.floor(pos);
       if (i < 0 || i >= bufLen) continue;
       const f = pos - i;
       const j = i + 1 < bufLen ? i + 1 : i;
-      const gain = gain0 + ((gain1 - gain0) * k) / n;
-      outL[offset + k]! += (left[i]! * (1 - f) + left[j]! * f) * gain;
-      outR[offset + k]! += (right[i]! * (1 - f) + right[j]! * f) * gain;
+      tl[k] = left[i]! * (1 - f) + left[j]! * f;
+      tr[k] = right[i]! * (1 - f) + right[j]! * f;
+    }
+    shape.chain?.run(tl, tr);
+    const { gain0, gain1, posInClip, clipFrames, fadeInFrames, fadeOutFrames } = shape;
+    for (let k = 0; k < n; k++) {
+      let gain = gain0 + ((gain1 - gain0) * k) / n;
+      const at = posInClip + k;
+      // Fades follow a quarter sine, which sounds even where a straight line would dip.
+      if (at < fadeInFrames) gain *= Math.sin((at / fadeInFrames) * (Math.PI / 2));
+      if (clipFrames - at < fadeOutFrames) gain *= Math.sin((Math.max(0, clipFrames - at) / fadeOutFrames) * (Math.PI / 2));
+      outL[offset + k]! += tl[k]! * gain;
+      outR[offset + k]! += tr[k]! * gain;
     }
     this.produced += n;
     // Drop what will never be read again.
@@ -111,7 +138,9 @@ class ClipAudio {
 /** Mixes every audible audio clip into stereo at MIX_RATE. Used by preview and by export. */
 export class Mixer {
   private project: Project | null = null;
-  private readonly clips = new Map<Id, { reader: ClipAudio; nextFrame: number }>();
+  private readonly clips = new Map<Id, { reader: ClipAudio; nextFrame: number; chain: ClipChain | null }>();
+  /** Keeps the finished mix under full scale, whatever the clips add up to. */
+  private readonly limiter = new Limiter(MIX_RATE);
 
   constructor(private readonly assets: ReadonlyMap<Id, MediaReader>) {}
 
@@ -123,6 +152,7 @@ export class Mixer {
   reset(): void {
     for (const c of this.clips.values()) c.reader.dispose();
     this.clips.clear();
+    this.limiter.reset();
   }
 
   /** Mixes timeline frames [start, start + n). Call with increasing `start` for gapless output. */
@@ -156,14 +186,24 @@ export class Mixer {
           entry?.reader.dispose();
           const sink = asset.audioSink();
           if (!sink) continue;
-          entry = { reader: new ClipAudio(sink, info.sampleRate, toSeconds(clip.sourceIn) + ((from - cs) / MIX_RATE) * speed, speed), nextFrame: from };
+          entry = { reader: new ClipAudio(sink, info.sampleRate, toSeconds(clip.sourceIn) + ((from - cs) / MIX_RATE) * speed, speed), nextFrame: from, chain: chainIsNeutral(clip.audio) ? null : new ClipChain(clip.audio, MIX_RATE) };
           this.clips.set(clip.id, entry);
         }
         entry.nextFrame = from + count;
         // Volume keyframes: evaluated at both ends of the chunk and ramped in between, so fades are smooth.
         const g0 = Math.max(0, evalAnim(clip.volume, sub(rat(from, MIX_RATE), clip.start)));
         const g1 = Math.max(0, evalAnim(clip.volume, sub(rat(from + count, MIX_RATE), clip.start)));
-        jobs.push(entry.reader.readInto(outL, outR, from - start, count, g0, g1));
+        jobs.push(
+          entry.reader.readInto(outL, outR, from - start, count, {
+            gain0: g0,
+            gain1: g1,
+            posInClip: from - cs,
+            clipFrames: ce - cs,
+            fadeInFrames: Math.round(toSeconds(clip.audio.fadeIn) * MIX_RATE),
+            fadeOutFrames: Math.round(toSeconds(clip.audio.fadeOut) * MIX_RATE),
+            chain: entry.chain,
+          }),
+        );
       }
     }
     await Promise.all(jobs);
@@ -173,6 +213,40 @@ export class Mixer {
         this.clips.delete(id);
       }
     }
+    this.limiter.run(outL, outR);
     return [outL, outR];
+  }
+
+  /**
+   * Integrated loudness (LUFS) of one clip's sound as it enters the mix: its own equaliser and
+   * dynamics applied, before its volume and fades. Reads the clip in pieces.
+   */
+  async clipLoudness(clipId: Id): Promise<number> {
+    const p = this.project;
+    for (const track of p?.tracks ?? []) {
+      const clip = track.clips.find((c) => c.id === clipId);
+      if (!clip || clip.kind !== 'media' || clip.reverse || clip.freeze) continue;
+      const asset = this.assets.get(clip.assetId);
+      const sink = asset?.audioSink();
+      if (!asset?.info.audio || !sink) break;
+      const speed = toSeconds(clip.speed);
+      const reader = new ClipAudio(sink, asset.info.audio.sampleRate, toSeconds(clip.sourceIn), speed);
+      const chain = chainIsNeutral(clip.audio) ? null : new ClipChain(clip.audio, MIX_RATE);
+      const meter = new LoudnessMeter(MIX_RATE);
+      const total = Math.round(toSeconds(clip.duration) * MIX_RATE);
+      try {
+        for (let done = 0; done < total; done += MIX_RATE) {
+          const n = Math.min(MIX_RATE, total - done);
+          const l = new Float32Array(n);
+          const r = new Float32Array(n);
+          await reader.readInto(l, r, 0, n, { gain0: 1, gain1: 1, posInClip: done, clipFrames: total, fadeInFrames: 0, fadeOutFrames: 0, chain });
+          meter.push(l, r);
+        }
+      } finally {
+        reader.dispose();
+      }
+      return meter.result();
+    }
+    return -Infinity;
   }
 }

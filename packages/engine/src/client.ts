@@ -167,6 +167,11 @@ export class EngineClient {
     }
   }
 
+  /** Integrated loudness of a clip's sound in LUFS; -Infinity if it is silent. */
+  clipLoudness(clipId: Id): Promise<number> {
+    return this.call({ type: 'clipLoudness', clipId });
+  }
+
   /** The timeline's sound between two times as mono 16 kHz samples, for speech recognition. */
   mixAudio(fromSec: number, toSec: number): Promise<Float32Array> {
     return this.call({ type: 'mixAudio', fromSec, toSec, rate: 16000 });

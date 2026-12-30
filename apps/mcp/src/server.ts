@@ -34,6 +34,7 @@ const COMMANDS = `Each command is an object with a "type". Times are seconds (nu
 - {type:"setProp", clipId, prop:"x"|"y"|"scale"|"rotation"|"opacity"|"volume", value, at, key?:true}   (key:true writes a keyframe at "at")
 - {type:"toggleKey", clipId, prop, at}   {type:"setEase", clipId, prop, at, ease:"linear"|"hold"|[x1,y1,x2,y2]}
 - {type:"setText", clipId, text:{content?, font?, weight?, size?, color?, align?, strokeWidth?, strokeColor?, shadowBlur?, shadowOffset?, shadowColor?, background?}}
+- {type:"setAudio", clipId, audio:{fadeIn?, fadeOut? (seconds), eqLow?, eqMid?, eqHigh? (dB, -12..12), compressor?, compThreshold? (dB), compRatio?, gate?, gateThreshold? (dB)}}
 - {type:"setBlend", clipId, blend:"normal"|"multiply"|"screen"|"overlay"|"soft-light"|"add"|"darken"|"lighten"|"difference"}
 - {type:"removeEffect", clipId, effectId}   {type:"moveEffect", clipId, effectId, toIndex}   {type:"setEffect", clipId, effectId, enabled?, colors?}
 - {type:"setEffectValue", clipId, effectId, param, value, at, key?:true}
@@ -199,13 +200,13 @@ function buildServer(): McpServer {
     'export_video',
     {
       title: 'Export video',
-      description: 'Renders the whole timeline to a video file at an absolute path on this computer. format mp4 (H.264 + AAC) or webm (VP9 + Opus). shortSide is the output size, e.g. 1080 for 1080p; omit to use the canvas size.',
-      inputSchema: { outputPath: z.string(), format: z.enum(['mp4', 'webm']).default('mp4'), shortSide: z.number().int().min(144).max(4320).optional(), quality: z.enum(['standard', 'high']).default('standard') },
+      description: 'Renders the whole timeline to a video file at an absolute path on this computer. format mp4 (H.264 + AAC), webm (VP9 + Opus), or sound only as m4a or wav. shortSide is the output size, e.g. 1080 for 1080p; omit to use the canvas size.',
+      inputSchema: { outputPath: z.string(), format: z.enum(['mp4', 'webm', 'm4a', 'wav']).default('mp4'), shortSide: z.number().int().min(144).max(4320).optional(), quality: z.enum(['standard', 'high']).default('standard') },
     },
     ({ outputPath, format, shortSide, quality }) =>
       run(async () => {
         const path = session.checkPath(outputPath, false);
-        const r = await session.call<{ bytes: number }>('exportVideo', format === 'mp4' ? 'mp4-avc' : 'webm-vp9', shortSide ?? null, quality === 'high' ? 1.6 : 1);
+        const r = await session.call<{ bytes: number }>('exportVideo', { mp4: 'mp4-avc', webm: 'webm-vp9', m4a: 'm4a-aac', wav: 'wav-pcm' }[format], shortSide ?? null, quality === 'high' ? 1.6 : 1);
         await session.saveProduced(path, r.bytes);
         return text({ saved: path, ...r });
       }),
@@ -233,6 +234,16 @@ function buildServer(): McpServer {
       inputSchema: { language: z.string().min(2).max(5).optional(), model: z.enum(['tiny', 'base', 'small', 'turbo']).default('small') },
     },
     ({ language, model }) => run(async () => text(await session.call('generateCaptions', language ?? null, model))),
+  );
+
+  server.registerTool(
+    'normalize_loudness',
+    {
+      title: 'Normalize loudness',
+      description: 'Measures a sound clip\'s loudness (LUFS, ITU-R BS.1770) and sets its volume to reach the target. -14 suits YouTube, Instagram and most platforms.',
+      inputSchema: { clipId: z.string(), targetLufs: z.number().min(-30).max(-6).default(-14) },
+    },
+    ({ clipId, targetLufs }) => run(async () => text(await session.call('normalise', clipId, targetLufs))),
   );
 
   server.registerTool(

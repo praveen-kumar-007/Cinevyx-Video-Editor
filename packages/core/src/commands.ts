@@ -1,5 +1,5 @@
 import { removeKey, setEase, setValue, shiftKeys, evalAnim, keyAt } from './anim';
-import { type Anim, type AnimProp, type Asset, type BlendMode, type Clip, type Ease, type EffectInstance, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
+import { type Anim, type AnimProp, type Asset, type AudioSettings, type BlendMode, type Clip, type Ease, type EffectInstance, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
 import { clipEnd, findClip, headRoom, sourceSpan, tailRoom } from './timeline';
 import { type Rational, ZERO, add, clamp, cmp, div, eq, frameAt, frameTime, gt, gte, lt, lte, max, min, mul, rat, sub } from './time';
 
@@ -45,6 +45,8 @@ export type Command =
   /** Changes playback rate (0.1 to 100) and direction. The clip keeps the same source; its length changes and later clips on the track move with it. */
   | { type: 'setSpeed'; clipId: Id; speed: Rational; reverse?: boolean }
   | { type: 'setBlend'; clipId: Id; blend: BlendMode }
+  /** Changes a clip's sound processing (fades, equaliser, compressor, gate). */
+  | { type: 'setAudio'; clipId: Id; audio: Partial<AudioSettings> }
   | { type: 'addMarker'; marker: Marker }
   | { type: 'updateMarker'; markerId: Id; time?: Rational; label?: string; color?: string }
   | { type: 'removeMarker'; markerId: Id }
@@ -500,6 +502,15 @@ export function applyCommand(p: Project, cmd: Command): Project {
       });
     case 'setSpeed':
       return setSpeed(p, cmd.clipId, cmd.speed, cmd.reverse);
+    case 'setAudio':
+      return updateClip(p, cmd.clipId, (c) => {
+        if (c.kind !== 'media') return c;
+        const a = { ...c.audio, ...cmd.audio };
+        if (lt(a.fadeIn, ZERO) || lt(a.fadeOut, ZERO)) throw new EditError('invalid', 'A fade cannot be negative');
+        // The two fades may not overlap: together they are at most the clip.
+        const half = div(c.duration, rat(2));
+        return { ...c, audio: { ...a, fadeIn: min(a.fadeIn, cmd.audio.fadeOut ? sub(c.duration, min(a.fadeOut, c.duration)) : max(half, sub(c.duration, a.fadeOut))), fadeOut: min(a.fadeOut, c.duration) } };
+      });
     case 'setBlend':
       return updateClip(p, cmd.clipId, (c) => ({ ...c, blend: cmd.blend }));
     case 'setTransition': {

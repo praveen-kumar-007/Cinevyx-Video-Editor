@@ -1,4 +1,4 @@
-import { FORMAT_VERSION, type Id, type Project, type Track, defaultTransform, newId } from './model';
+import { FORMAT_VERSION, type Id, type Project, type Track, defaultAudio, defaultTransform, newId } from './model';
 import { FPS, type Rational } from './time';
 
 export function createProject(name: string, canvas = { width: 1920, height: 1080 }, frameRate: Rational = FPS.f30): Project {
@@ -66,6 +66,14 @@ const MIGRATIONS: ((doc: Record<string, unknown>) => Record<string, unknown>)[] 
     tracks: (doc['tracks'] as { clips: Record<string, unknown>[] }[]).map((t) => ({
       ...t,
       clips: t.clips.map((c) => (c['kind'] === 'text' ? { ...c, caption: false, words: null, text: { ...(c['text'] as object), highlight: '' } } : c)),
+    })),
+  }),
+  // 5 -> 6: media clips gain sound processing settings.
+  (doc) => ({
+    ...doc,
+    tracks: (doc['tracks'] as { clips: Record<string, unknown>[] }[]).map((t) => ({
+      ...t,
+      clips: t.clips.map((c) => (c['kind'] === 'media' ? { ...c, audio: defaultAudio() } : c)),
     })),
   }),
 ];
