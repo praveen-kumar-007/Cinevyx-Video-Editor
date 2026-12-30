@@ -1,6 +1,8 @@
 packages:
   - packages/*
   - apps/*
-onlyBuiltDependencies:
-  - electron
-  - esbuild
+# Only these packages may run install scripts.
+allowBuilds:
+  electron: true
+  esbuild: true
+  electron-winstaller: false

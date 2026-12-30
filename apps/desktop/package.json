@@ -12,7 +12,49 @@
     "dist": "pnpm prepare-ffmpeg && electron-builder --win nsis"
   },
   "devDependencies": {
-    "electron": "^45.8.3",
+    "electron": "45.8.2",
     "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.cinevyx.editor",
+    "productName": "Cinevyx Video Editor",
+    "electronDist": "node_modules/electron/dist",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../web/dist",
+        "to": "web"
+      },
+      {
+        "from": "ffmpeg-bin",
+        "to": "ffmpeg"
+      }
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Cinevyx-Setup-${version}.${ext}"
+    }
   }
 }

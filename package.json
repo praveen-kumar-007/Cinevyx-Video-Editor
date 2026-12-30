@@ -3,18 +3,21 @@
   "private": true,
   "version": "0.0.1",
   "type": "module",
-  "engines": { "node": ">=22.12.0" },
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "scripts": {
     "dev": "pnpm --filter @cinevyx/web dev",
     "build": "pnpm typecheck && pnpm --filter @cinevyx/web build",
     "preview": "pnpm --filter @cinevyx/web preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --project=desktop --project=phone",
     "media:gen": "node scripts/gen-media.mjs",
     "build:exe": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/desktop dist",
     "build:apk": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android apk",
-    "build:aab": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android aab"
+    "build:aab": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android aab",
+    "test:exe": "playwright test --project=windows"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
