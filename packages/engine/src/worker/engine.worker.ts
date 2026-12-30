@@ -251,6 +251,14 @@ async function fxSelfTest(): Promise<FxTestResult[]> {
   const h = 96;
   renderer.resize(w, h);
   const pics = [testPicture(0), testPicture(1)];
+  // The same picture cut to a circle with transparent surroundings, for effects that act on a shape's edge.
+  const shaped = new OffscreenCanvas(w, h);
+  const sc = shaped.getContext('2d')!;
+  sc.beginPath();
+  sc.arc(w / 2, h / 2, h * 0.36, 0, Math.PI * 2);
+  sc.clip();
+  sc.drawImage(pics[0]!, 0, 0);
+  pics.push(shaped);
   const layer = (i: number): LayerDraw => ({ source: pics[i]!, width: w, height: h, rotation: 0, opacity: 1, effects: [], place: { cx: 0.5, cy: 0.5, w: 1, h: 1, rotation: 0 } });
   const c2d = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
   let px: Uint8ClampedArray = new Uint8ClampedArray(0);
@@ -289,6 +297,8 @@ async function fxSelfTest(): Promise<FxTestResult[]> {
   const pxA = px;
   const cellsB = grid([layer(1)]);
   const pxB = px;
+  grid([layer(2)]);
+  const pxShaped = px;
   const out: FxTestResult[] = [
     { id: 'plain-a', kind: 'effect', error: null, cells: cellsA, change: 0, peak: 0 },
     { id: 'plain-b', kind: 'effect', error: null, cells: cellsB, change: 0, peak: 0 },
@@ -316,6 +326,10 @@ async function fxSelfTest(): Promise<FxTestResult[]> {
         change = Math.max(change, meanAbs(px, pxA));
         peak = Math.max(peak, peakAbs(px, pxA));
       }
+      // And once on the cut-out picture, where edge effects have something to do.
+      grid([{ ...layer(2), effects: [{ def, params }] }]);
+      change = Math.max(change, meanAbs(px, pxShaped));
+      peak = Math.max(peak, peakAbs(px, pxShaped));
       const cells = grid([item]);
       out.push({ id: def.id, kind: def.kind, error: null, cells, change: Math.max(change, meanAbs(px, pxA)), peak: Math.max(peak, peakAbs(px, pxA)) });
     }

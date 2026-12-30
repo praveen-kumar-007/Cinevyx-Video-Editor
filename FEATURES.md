@@ -43,9 +43,9 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Proxies | 1 | none | none | none | Moved to Milestone 2 |
 | Autosave and crash recovery | 1 | done | done | partial | Every edit is in SQLite within a second; reopening restores project and media. A restore point is kept each time a project is opened. Android: in the .apk, not yet run on a device |
 | **B. Look** | | | | | |
-| 40+ transitions | 3 | done | partial | partial | 62 original transitions in 9 groups. Each is tested to start on the outgoing clip, end on the incoming one, and match between WebGPU and WebGL2. Windows and Android: same build, not separately tested there |
-| 60+ effects | 3 | done | partial | partial | 85 original effects in 12 groups (blur, detail, stylise, retro, glitch, distort, light, weather, colour, frame, keying, masks), stackable, every setting adjustable and keyframable. Windows and Android: same build, not separately tested there |
-| 40+ filters | 3 | done | partial | partial | 43 original looks in 5 groups; every value of a look stays adjustable. Windows and Android: same build, not separately tested there |
+| 40+ transitions | 3 | done | partial | partial | 72 original transitions in 9 groups. Each is tested to start on the outgoing clip, end on the incoming one, and match between WebGPU and WebGL2. Windows and Android: same build, not separately tested there |
+| 60+ effects | 3 | done | partial | partial | 109 original effects in 12 groups (blur, detail, stylise, retro, glitch, distort, light, weather, colour, frame, keying, masks), stackable, every setting adjustable and keyframable. Windows and Android: same build, not separately tested there |
+| 40+ filters | 3 | done | partial | partial | 53 original looks in 5 groups; every value of a look stays adjustable. Windows and Android: same build, not separately tested there |
 | Colour wheels | 3 | partial | partial | partial | Shadow and highlight tint colours inside every filter; no wheel control or separate midtones yet |
 | Curves | 3 | none | none | none | |
 | HSL | 3 | partial | partial | partial | Hue shift, Keep one colour, saturation and vibrance. No per-hue HSL panel yet |

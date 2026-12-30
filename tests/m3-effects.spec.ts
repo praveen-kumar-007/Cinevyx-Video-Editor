@@ -4,8 +4,11 @@ import { app, boot } from './helpers';
 interface FxResult { id: string; kind: string; error: string | null; cells: number[]; change: number; peak: number; changeB?: number; start?: number[]; end?: number[] }
 
 const diff = (a: number[], b: number[]) => a.reduce((s, v, i) => s + Math.abs(v - b[i]!), 0) / a.length;
-/** Effects that deliberately change nothing until a setting is moved. */
-const NEUTRAL = new Set(['look-adjust', 'crop', 'hue-cycle']);
+/**
+ * Effects this check cannot judge: those that deliberately change nothing until a setting is moved,
+ * and long-shadow, whose default black shadow falls on the test's black backdrop.
+ */
+const NEUTRAL = new Set(['look-adjust', 'crop', 'hue-cycle', 'long-shadow']);
 
 async function selfTest(page: import('@playwright/test').Page, query: string): Promise<FxResult[]> {
   await boot(page, query);

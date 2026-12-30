@@ -482,4 +482,108 @@ fn effect(uv: vec2f) -> vec4f {
   if (y > 1.0) { m = srcB(vec2f(uv.x, fract(y))); }
   return mix(m, vec4f(0.0, 0.0, 0.0, 1.0), bar);
 }`),
+
+  // ---------------------------------------------------------------- more movement and shapes
+  transition('turn', 'tr-move', 'Turn', 'मोड़', [], `
+fn effect(uv: vec2f) -> vec4f {
+  // Two faces of a box turning: the old one narrows to the left edge as the new one widens from the right.
+  let p: f32 = $progress * $progress * (3.0 - 2.0 * $progress);
+  let edge: f32 = 1.0 - p;
+  let au: vec2f = vec2f(uv.x / max(edge, 0.0001), 0.5 + (uv.y - 0.5) * (1.0 + (1.0 - uv.x / max(edge, 0.0001)) * p * 0.25));
+  let bu: vec2f = vec2f((uv.x - edge) / max(p, 0.0001), 0.5 + (uv.y - 0.5) * (1.0 + ((uv.x - edge) / max(p, 0.0001)) * (1.0 - p) * 0.25));
+  let a: vec4f = srcA(au) * inside(au) * (1.0 - p * 0.5);
+  let bq: vec4f = srcB(bu) * inside(bu) * (0.5 + p * 0.5);
+  return a * step(uv.x, edge) + bq * step(edge, uv.x);
+}`),
+
+  transition('split-slide', 'tr-move', 'Split slide', 'दो हिस्सों में स्लाइड', [], `
+fn effect(uv: vec2f) -> vec4f {
+  let p: f32 = $progress * $progress * (3.0 - 2.0 * $progress);
+  // The top half leaves to the left and the bottom half to the right.
+  let dirx: f32 = step(0.5, uv.y) * 2.0 - 1.0;
+  let au: vec2f = vec2f(uv.x - dirx * p, uv.y);
+  return mix(srcB(uv), srcA(au), inside(au));
+}`),
+
+  transition('zoom-turn', 'tr-zoom', 'Zoom and turn', 'ज़ूम और घुमाव', [], `
+fn effect(uv: vec2f) -> vec4f {
+  let p: vec2f = (uv - vec2f(0.5)) * vec2f($aspect, 1.0);
+  let e: f32 = $progress * $progress;
+  let au: vec2f = rot(p, e * 1.6) / (1.0 + e * 3.0) / vec2f($aspect, 1.0) + vec2f(0.5);
+  let f2: f32 = (1.0 - $progress) * (1.0 - $progress);
+  let bu: vec2f = rot(p, -f2 * 1.6) * (1.0 + f2 * 3.0) / vec2f($aspect, 1.0) + vec2f(0.5);
+  return mix(srcA(au), srcB(bu) * inside(bu), sstep(0.35, 0.65, $progress));
+}`),
+
+  transition('kaleido-through', 'tr-warp', 'Kaleidoscope', 'बहुरूपदर्शक', [f('slices', 'Slices', 'टुकड़े', 6, 3, 16, 1)], `
+fn effect(uv: vec2f) -> vec4f {
+  let k: f32 = sin($progress * 3.14159);
+  let p: vec2f = (uv - vec2f(0.5)) * vec2f($aspect, 1.0);
+  let seg: f32 = 6.28318 / max(3.0, floor($slices));
+  var a: f32 = atan2(p.y, p.x) + $progress * 2.0;
+  a = abs(fmod(a, seg) - seg * 0.5);
+  let w: vec2f = vec2f(cos(a), sin(a)) * length(p) / vec2f($aspect, 1.0) + vec2f(0.5);
+  let q: vec2f = mix(uv, vec2f(1.0) - abs(vec2f(1.0) - vec2f(fmod(w.x, 2.0), fmod(w.y, 2.0))), k);
+  return mix(srcA(q), srcB(q), sstep(0.3, 0.7, $progress));
+}`),
+
+  transition('shrink-tiles', 'tr-pattern', 'Shrinking tiles', 'सिकुड़ती टाइलें', [f('count', 'Tiles', 'टाइलें', 8, 2, 30, 1)], `
+fn effect(uv: vec2f) -> vec4f {
+  let n: f32 = max(2.0, floor($count));
+  let g: vec2f = uv * vec2f(n * $aspect, n);
+  let cellp: vec2f = abs(fract(g) - vec2f(0.5)) * 2.0;
+  // Tiles nearer the top-left go first.
+  let delay: f32 = (floor(g.x) / (n * $aspect) + floor(g.y) / n) * 0.35;
+  let lp: f32 = sat(($progress - delay) / 0.65);
+  return mix(srcB(uv), srcA(uv), step(max(cellp.x, cellp.y), 1.0 - lp) * step(lp, 0.9999));
+}`),
+
+  transition('pinwheel', 'tr-wipe', 'Pinwheel', 'फिरकी', [f('blades', 'Blades', 'पंखुड़ियाँ', 6, 2, 16, 1)], `
+fn effect(uv: vec2f) -> vec4f {
+  let p: vec2f = (uv - vec2f(0.5)) * vec2f($aspect, 1.0);
+  let n: f32 = max(2.0, floor($blades));
+  let a: f32 = fract((atan2(p.y, p.x) / 6.28318 + 1.0) * n);
+  return mix(srcA(uv), srcB(uv), step(a, $progress * 1.001));
+}`),
+
+  transition('liquid-through', 'tr-warp', 'Liquid', 'तरल', [], `
+fn effect(uv: vec2f) -> vec4f {
+  let k: f32 = sin($progress * 3.14159);
+  let p: vec2f = uv * vec2f($aspect, 1.0) * 3.0;
+  let d: vec2f = (vec2f(fbm(p + vec2f($progress * 2.0, 0.0)), fbm(p + vec2f(4.0, $progress * 2.0))) - vec2f(0.47)) * 0.3 * k;
+  return mix(srcA(uv + d), srcB(uv + d), sstep(0.3, 0.7, $progress));
+}`),
+
+  transition('glow-wipe', 'tr-light', 'Glowing wipe', 'चमकता वाइप', [c('tint', 'Colour', 'रंग', '#8fd3ff')], `
+fn effect(uv: vec2f) -> vec4f {
+  let e: f32 = $progress * 1.2 - 0.1;
+  let m: vec4f = mix(srcB(uv), srcA(uv), sstep(e - 0.01, e + 0.01, uv.x));
+  let line: f32 = sstep(0.08, 0.0, abs(uv.x - e)) * sin($progress * 3.14159);
+  return vec4f(min(m.rgb + $tint * line * 1.4, vec3f(1.0)), max(m.a, line));
+}`),
+
+  transition('film-roll', 'tr-move', 'Film roll', 'फ़िल्म रील', [], `
+fn effect(uv: vec2f) -> vec4f {
+  // Both pictures on one strip of film running upward, with a dark gap and blur while it moves.
+  let p: f32 = $progress * $progress * (3.0 - 2.0 * $progress);
+  let len: f32 = sin($progress * 3.14159) * 0.12;
+  var acc: vec4f = vec4f(0.0);
+  for (var i: i32 = 0; i < 12; i++) {
+    let y: f32 = uv.y + p * 1.08 + (f32(i) / 11.0 - 0.5) * len;
+    let au: vec2f = vec2f(uv.x, y);
+    let bu: vec2f = vec2f(uv.x, y - 1.08);
+    acc = acc + srcA(au) * inside(au) + srcB(bu) * inside(bu) + vec4f(0.0, 0.0, 0.0, 1.0) * (1.0 - inside(au)) * (1.0 - inside(bu));
+  }
+  return acc / 12.0;
+}`),
+
+  transition('bounce-in', 'tr-zoom', 'Bounce in', 'उछलकर आना', [], `
+fn effect(uv: vec2f) -> vec4f {
+  // The new picture grows from the centre, overshoots a little and settles.
+  let s: f32 = $progress * (1.0 + 2.6 * (1.0 - $progress) * (1.0 - $progress) * sin($progress * 9.0) * 0.3 + 0.0) ;
+  let scale: f32 = max(0.0001, mix(s, 1.0, sstep(0.85, 1.0, $progress)));
+  let bu: vec2f = (uv - vec2f(0.5)) / scale + vec2f(0.5);
+  return mix(srcA(uv) * (1.0 - $progress * 0.4), srcB(bu), inside(bu));
+}`),
 ];
+

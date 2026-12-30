@@ -116,4 +116,17 @@ export const FILTERS: FxDef[] = [
   filter('blockbuster', 'filter-bold', 'Big screen', 'बड़ा पर्दा', { contrast: 0.32, saturation: 0.05, toning: 0.5, shade: '#1f7f8f', glowc: '#ffa860', vignette: 0.3 }),
   filter('drama', 'filter-bold', 'Drama', 'नाटकीय', { contrast: 0.5, saturation: -0.15, shadows: -0.3, highlights: 0.2, vignette: 0.5 }),
   filter('sunburn', 'filter-bold', 'Sunburn', 'धूप', { exposure: 0.15, temp: 0.3, saturation: 0.2, contrast: 0.2, highlights: 0.2, toning: 0.2, glowc: '#ffb060' }),
+
+  // More looks.
+  filter('portrait', 'filter-natural', 'Portrait', 'पोर्ट्रेट', { exposure: 0.08, contrast: 0.05, temp: 0.06, vibrance: 0.15, shadows: 0.12, vignette: 0.2 }),
+  filter('wedding', 'filter-natural', 'Celebration', 'समारोह', { exposure: 0.12, temp: 0.14, vibrance: 0.3, fade: 0.08, highlights: -0.08, toning: 0.12, glowc: '#ffe4c4' }),
+  filter('travel', 'filter-natural', 'Travel', 'यात्रा', { contrast: 0.18, vibrance: 0.45, temp: 0.05, shadows: 0.08, toning: 0.15, shade: '#2f6a8a', glowc: '#ffd9a0' }),
+  filter('news', 'filter-natural', 'Newsroom', 'समाचार कक्ष', { contrast: 0.12, saturation: -0.05, temp: -0.06, highlights: -0.1, shadows: 0.1 }),
+  filter('kodak-gold', 'filter-film', 'Sunny print', 'धूप प्रिंट', { temp: 0.22, contrast: 0.12, saturation: 0.12, fade: 0.1, toning: 0.2, shade: '#70704a', glowc: '#ffd38a', grain: 0.2 }),
+  filter('expired', 'filter-film', 'Expired roll', 'पुरानी रील', { tintgm: -0.2, temp: 0.1, contrast: -0.08, fade: 0.3, saturation: -0.1, toning: 0.35, shade: '#7a3f7a', glowc: '#e8ffb0', grain: 0.4, vignette: 0.25 }),
+  filter('thriller', 'filter-mood', 'Thriller', 'रोमांच', { exposure: -0.25, contrast: 0.35, saturation: -0.35, tintgm: 0.12, toning: 0.4, shade: '#1f4a40', glowc: '#c8d0b0', vignette: 0.5 }),
+  filter('romance', 'filter-mood', 'Romance', 'रोमांस', { exposure: 0.1, temp: 0.2, tintgm: -0.12, contrast: -0.08, fade: 0.2, toning: 0.3, shade: '#8a4a5a', glowc: '#ffe0d0', vignette: 0.2 }),
+  filter('cyber', 'filter-bold', 'Cyber', 'साइबर', { contrast: 0.3, saturation: 0.2, toning: 0.6, shade: '#3a0f8a', glowc: '#00f0c8', vignette: 0.3 }),
+  filter('gold-black', 'filter-bold', 'Gold and black', 'सुनहरा-काला', { mono: 1, contrast: 0.4, toning: 0.75, shade: '#1a1206', glowc: '#ffd060', vignette: 0.35 }),
 ];
+
