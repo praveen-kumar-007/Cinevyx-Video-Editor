@@ -1,5 +1,5 @@
 import {
-  type AnimProp, type Asset, type Clip, type Command, type Cue, EditError, captionCues, defaultText, groupWords, parseSubtitles, sub, toAss, toSrt, toVtt, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
+  type AnimProp, type Asset, type Clip, type Command, type Cue, EditError, captionCues, defaultText, findSilences, groupWords, isFiller, transcriptWords, parseSubtitles, sub, toAss, toSrt, toVtt, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
   clamp, clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, gte, isFree, lt, makeAdjustClip, makeMediaClip, makeTextClip, max, mul, sourceTime,
   newId, parseProject, projectDuration, rat, readZipDirectory, redo, serializeProject, snapToFrame, toSeconds, undo, withFreshIds, withLinked, writeZip,
   ZipError, type ZipSource,
@@ -729,6 +729,91 @@ class Controller {
     this.stt?.dispose();
     this.stt = null;
     this.set({ captionJob: { phase: 'idle' } });
+  }
+
+  // ---------------------------------------------------------------- smart cutting
+
+  /** Cuts spans of time (seconds) out of the whole timeline as one undo step. Returns how many were cut and the time saved. */
+  private cutSpans(spans: [number, number][], label: MessageKey): { count: number; seconds: number } {
+    const p = this.project;
+    if (!p) return { count: 0, seconds: 0 };
+    const rate = p.frameRate;
+    const frame = toSeconds(frameTime(1, rate));
+    const cmds: Command[] = [];
+    let seconds = 0;
+    // Latest first, so cutting one span does not move the ones still to be cut.
+    for (const [a, b] of [...spans].sort((x, y) => y[0] - x[0])) {
+      // Whole frames inside the span: round the start up and the end down.
+      const start = frameTime(Math.ceil(a / frame - 1e-6), rate);
+      const end = frameTime(Math.floor(b / frame + 1e-6), rate);
+      if (toSeconds(end) - toSeconds(start) < 2 * frame) continue;
+      cmds.push({ type: 'rippleDeleteRange', start, end });
+      seconds += toSeconds(end) - toSeconds(start);
+    }
+    if (cmds.length === 0 || !this.edit({ type: 'batch', commands: cmds }, label)) return { count: 0, seconds: 0 };
+    return { count: cmds.length, seconds };
+  }
+
+  /** Finds the quiet stretches of the timeline's sound and cuts them out of every track. */
+  async removeSilences(opts: { thresholdDb: number; minSilence: number; padding: number }): Promise<{ count: number; seconds: number }> {
+    const p = this.project;
+    if (!p || !this.engine) return { count: 0, seconds: 0 };
+    const total = toSeconds(projectDuration(p));
+    if (total <= 0) {
+      this.notify({ kind: 'error', key: 'error.empty-timeline' });
+      return { count: 0, seconds: 0 };
+    }
+    this.engine.pause();
+    this.set({ busy: 'smart.listening' });
+    try {
+      // Loudness in 20 ms steps, read in half-minute pieces so a long project never sits in memory.
+      const WINDOW = 320;
+      const levels: number[] = [];
+      for (let pos = 0; pos < total; pos += 30) {
+        const audio = await this.engine.mixAudio(pos, Math.min(total, pos + 30));
+        for (let i = 0; i + WINDOW <= audio.length; i += WINDOW) {
+          let e = 0;
+          for (let k = i; k < i + WINDOW; k++) e += audio[k]! * audio[k]!;
+          levels.push(Math.sqrt(e / WINDOW));
+        }
+      }
+      const result = this.cutSpans(findSilences(levels, WINDOW / 16000, opts), 'history.silences');
+      this.info(result.count ? 'smart.silences-done' : 'smart.silences-none', { n: result.count, s: result.seconds.toFixed(1) });
+      return result;
+    } catch (err) {
+      this.notify(toNotice(err));
+      return { count: 0, seconds: 0 };
+    } finally {
+      this.set({ busy: null });
+    }
+  }
+
+  /** Cuts out "um", "uh" and similar sounds, using the word timing of the captions. */
+  removeFillers(): { count: number; seconds: number } {
+    const p = this.project;
+    if (!p) return { count: 0, seconds: 0 };
+    const words = transcriptWords(p);
+    if (words.length === 0) {
+      this.info('smart.need-captions');
+      return { count: 0, seconds: 0 };
+    }
+    const result = this.cutSpans(words.filter((w) => isFiller(w.text)).map((w) => [w.start, w.end]), 'history.fillers');
+    this.info(result.count ? 'smart.fillers-done' : 'smart.fillers-none', { n: result.count, s: result.seconds.toFixed(1) });
+    return result;
+  }
+
+  /** Edit by transcript: removes a run of words, and the picture and sound under them, from the video. */
+  removeWords(fromIndex: number, toIndex: number): boolean {
+    const p = this.project;
+    if (!p) return false;
+    const words = transcriptWords(p);
+    const first = words[Math.min(fromIndex, toIndex)];
+    const last = words[Math.max(fromIndex, toIndex)];
+    if (!first || !last) return false;
+    // Take the pause after the last word too (up to the next word), so no gap of silence is left behind.
+    const next = words[Math.max(fromIndex, toIndex) + 1];
+    const end = next ? Math.min(next.start, last.end + 0.4) : last.end;
+    return this.cutSpans([[first.start, Math.max(end, last.end)]], 'history.transcript').count > 0;
   }
 
   /** The project's captions as subtitle text. */

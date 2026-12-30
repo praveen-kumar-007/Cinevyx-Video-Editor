@@ -82,6 +82,8 @@ export interface AppState {
   leftTab: LeftTab;
   /** Previews for the effects browser; null until first made. */
   captionJob: CaptionJob;
+  /** A short task in progress, named by its message; null when idle. */
+  busy: MessageKey | null;
   fxThumbs: { url: string; index: Record<string, number>; tileW: number; tileH: number; cols: number } | null;
 }
 
@@ -122,6 +124,7 @@ export const useStore = create<AppState>(() => ({
   phoneTab: null,
   leftTab: 'media',
   captionJob: { phase: 'idle' },
+  busy: null,
   fxThumbs: null,
 }));
 

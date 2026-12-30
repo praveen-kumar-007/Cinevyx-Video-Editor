@@ -1,9 +1,60 @@
 import { STT_LANGUAGES, STT_MODELS, type SttModel } from '@cinevyx/ai';
-import { useRef, useState } from 'react';
+import { transcriptWords } from '@cinevyx/core';
+import { useMemo, useRef, useState } from 'react';
 import { controller } from '../controller';
 import { useT } from '../i18n';
-import { useStore } from '../store';
+import { useProject, useStore } from '../store';
 import { Icon } from './Icon';
+
+/** The words of the captions as running text. Pressing words selects them; the selection can be cut out of the video. */
+function Transcript() {
+  const t = useT();
+  const project = useProject();
+  const time = useStore((s) => s.time);
+  const words = useMemo(() => (project ? transcriptWords(project) : []), [project]);
+  const [sel, setSel] = useState<[number, number] | null>(null);
+  const now = time.n / time.d;
+  if (words.length === 0) return <p className="mt-1 text-xs text-muted">{t('transcript.empty')}</p>;
+  const lo = sel ? Math.min(sel[0], sel[1]) : -1;
+  const hi = sel ? Math.max(sel[0], sel[1]) : -1;
+  return (
+    <div data-testid="transcript">
+      <p className="mt-1 text-[11px] text-muted">{t('transcript.body')}</p>
+      <p className="mt-2 select-none rounded-lg border border-line bg-surface-2 p-2 text-sm leading-7" lang="hi">
+        {words.map((w, i) => (
+          <button
+            key={`${w.clipId}-${i}`}
+            type="button"
+            data-testid="word"
+            className={`mr-1 rounded px-1 ${i >= lo && i <= hi ? 'bg-danger/40 text-text line-through' : now >= w.start && now < w.end ? 'bg-accent/30' : 'hover:bg-line'}`}
+            onClick={(e) => {
+              controller.seekSeconds(w.start);
+              setSel(e.shiftKey && sel ? [sel[0], i] : [i, i]);
+            }}
+          >
+            {w.text}
+          </button>
+        ))}
+      </p>
+      {sel && (
+        <div className="mt-2 flex gap-1.5">
+          <button
+            type="button"
+            data-testid="remove-words"
+            className="cx-btn-danger flex-1"
+            onClick={() => {
+              controller.removeWords(lo, hi);
+              setSel(null);
+            }}
+          >
+            {t('transcript.remove', { n: hi - lo + 1 })}
+          </button>
+          <button type="button" className="cx-btn-ghost" onClick={() => setSel(null)}>{t('transcript.clear')}</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Captions: made from speech on this device, or read from and saved to subtitle files. */
 export function CaptionsPanel() {
@@ -16,7 +67,11 @@ export function CaptionsPanel() {
   // Phones and small machines start on the small-footprint model.
   const [model, setModel] = useState<SttModel['id']>(touch || memory < 8 ? 'base' : 'small');
   const file = useRef<HTMLInputElement>(null);
-  const busy = job.phase === 'model' || job.phase === 'listening';
+  const task = useStore((s) => s.busy);
+  const [thresholdDb, setThresholdDb] = useState(-40);
+  const [minSilence, setMinSilence] = useState(0.5);
+  const captioning = job.phase === 'model' || job.phase === 'listening';
+  const busy = captioning || task !== null;
   const mb = (n: number) => Math.round(n / 1048576);
 
   return (
@@ -44,7 +99,7 @@ export function CaptionsPanel() {
       </label>
       <p className="text-[11px] text-muted">{t('captions.download')}</p>
 
-      {busy ? (
+      {job.phase === 'model' || job.phase === 'listening' ? (
         <div role="status" data-testid="caption-progress" className="rounded-lg border border-line bg-surface-2 p-3">
           <div className="h-2 overflow-hidden rounded-full bg-bg">
             <div
@@ -64,12 +119,37 @@ export function CaptionsPanel() {
           </div>
         </div>
       ) : (
-        <button type="button" data-testid="caption-generate" className="cx-btn-primary" onClick={() => void controller.generateCaptions({ language: language || null, model })}>
+        <button type="button" data-testid="caption-generate" className="cx-btn-primary" disabled={busy} onClick={() => void controller.generateCaptions({ language: language || null, model })}>
           <Icon name="captions" size={16} />
           {t('captions.generate')}
         </button>
       )}
       {job.phase === 'done' && job.count > 0 && <p data-testid="caption-done" className="text-xs text-ok">{t('captions.done', { n: job.count })}</p>}
+
+      <div className="mt-2 border-t border-line pt-3">
+        <h2 className="cx-panel-title">{t('smart.title')}</h2>
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          <label className="flex flex-col gap-1 text-[11px] font-medium text-muted">
+            {t('smart.threshold')} · {thresholdDb} dB
+            <input type="range" className="cx-range" min={-60} max={-20} step={1} value={thresholdDb} onChange={(e) => setThresholdDb(Number(e.target.value))} />
+          </label>
+          <label className="flex flex-col gap-1 text-[11px] font-medium text-muted">
+            {t('smart.min')} · {minSilence.toFixed(1)} s
+            <input type="range" className="cx-range" min={0.2} max={3} step={0.1} value={minSilence} onChange={(e) => setMinSilence(Number(e.target.value))} />
+          </label>
+        </div>
+        <button type="button" data-testid="remove-silences" className="cx-btn-ghost mt-2 w-full" disabled={busy} onClick={() => void controller.removeSilences({ thresholdDb, minSilence, padding: 0.12 })}>
+          {task ? t(task) : t('smart.silences')}
+        </button>
+        <button type="button" data-testid="remove-fillers" className="cx-btn-ghost mt-2 w-full" disabled={busy} onClick={() => controller.removeFillers()}>
+          {t('smart.fillers')}
+        </button>
+      </div>
+
+      <div className="mt-2 border-t border-line pt-3">
+        <h2 className="cx-panel-title">{t('transcript.title')}</h2>
+        <Transcript />
+      </div>
 
       <div className="mt-2 border-t border-line pt-3">
         <h2 className="cx-panel-title">{t('captions.files')}</h2>

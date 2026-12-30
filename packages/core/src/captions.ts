@@ -1,4 +1,5 @@
 import type { Project, TextClip } from './model';
+import { add } from './time';
 import { clipEnd } from './timeline';
 import { toSeconds } from './time';
 
@@ -136,4 +137,65 @@ export function parseSubtitles(source: string): Cue[] {
     }
   }
   return cues.filter((c) => c.end > c.start).sort((x, y) => x.start - y.start);
+}
+
+/** A word of the transcript with its place on the timeline, in seconds. */
+export interface TranscriptWord extends SpokenWord {
+  clipId: string;
+}
+
+/** The project's transcript: every caption word that has timing, in time order. */
+export function transcriptWords(p: Project): TranscriptWord[] {
+  const out: TranscriptWord[] = [];
+  for (const t of p.tracks) {
+    if (t.kind !== 'text') continue;
+    for (const c of t.clips) {
+      if (c.kind !== 'text' || !c.words) continue;
+      for (const w of c.words) out.push({ clipId: c.id, text: w.text, start: toSeconds(add(c.start, w.t0)), end: toSeconds(add(c.start, w.t1)) });
+    }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+
+export interface SilenceOptions {
+  /** Sound below this level (dB relative to full scale) counts as silence. */
+  thresholdDb: number;
+  /** Only silences at least this long (seconds) are removed. */
+  minSilence: number;
+  /** Quiet kept on each side of speech (seconds), so words are not clipped. */
+  padding: number;
+}
+
+export const DEFAULT_SILENCE: SilenceOptions = { thresholdDb: -40, minSilence: 0.5, padding: 0.12 };
+
+/**
+ * Finds the silent spans in a loudness curve. `levels` holds one RMS value (0 to 1) per window
+ * of `windowSec` seconds. Returns [start, end] pairs in seconds, already shrunk by the padding.
+ */
+export function findSilences(levels: ArrayLike<number>, windowSec: number, o: SilenceOptions = DEFAULT_SILENCE): [number, number][] {
+  const limit = 10 ** (o.thresholdDb / 20);
+  const out: [number, number][] = [];
+  let from = -1;
+  const close = (to: number) => {
+    if (from < 0) return;
+    // No padding against the very start or end of the timeline: there is no speech there to protect.
+    const start = from * windowSec + (from === 0 ? 0 : o.padding);
+    const end = to * windowSec - (to === levels.length ? 0 : o.padding);
+    if (end - start >= o.minSilence - 2 * o.padding && end - start > 0 && to * windowSec - from * windowSec >= o.minSilence) out.push([start, end]);
+    from = -1;
+  };
+  for (let i = 0; i < levels.length; i++) {
+    if (levels[i]! < limit) {
+      if (from < 0) from = i;
+    } else close(i);
+  }
+  close(levels.length);
+  return out;
+}
+
+/** Sounds people make while thinking. Kept short on purpose: real words are never removed automatically. */
+const FILLERS = new Set(['um', 'umm', 'uh', 'uhh', 'uhm', 'er', 'erm', 'ah', 'hmm', 'hm', 'mm', 'mmm', 'अं', 'अँ', 'उम', 'उम्म', 'आं', 'हम्म', 'ह्म्म', 'एं']);
+
+export function isFiller(word: string): boolean {
+  return FILLERS.has(word.toLowerCase().replace(/[.,!?।…"']/g, '').trim());
 }

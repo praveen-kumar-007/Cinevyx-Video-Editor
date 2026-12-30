@@ -24,6 +24,8 @@ export type Command =
   /** `newIds` optionally fixes the id of each right-hand piece (keyed by the clip being split), so later commands in a batch can refer to it. */
   | { type: 'splitClips'; clipIds: Id[]; at: Rational; newIds?: Record<Id, Id> }
   | { type: 'deleteClips'; clipIds: Id[]; ripple: boolean }
+  /** Cuts a span of time out of every unlocked track and closes the gap. Captions lose the words that were in it. */
+  | { type: 'rippleDeleteRange'; start: Rational; end: Rational }
   | { type: 'setLink'; clipId: Id; linkId: Id | null }
   /** Sets an animatable property. If it has keyframes (or `key` is true) the value is written as a key at `at`. */
   | { type: 'setProp'; clipId: Id; prop: AnimProp; value: number; at: Rational; key?: boolean }
@@ -360,6 +362,36 @@ function setSpeed(p: Project, clipId: Id, speed: Rational, reverse: boolean | un
   return mapTrack(p, track.id, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === clipId ? next : gte(c.start, end) ? { ...c, start: add(c.start, shift) } : c)) }));
 }
 
+/** After a caption has been cut, keeps only the words still inside it and rewrites its text to match. Null if none are left. */
+function fitCaption(clip: Clip): Clip | null {
+  if (clip.kind !== 'text' || !clip.words) return clip;
+  const kept = clip.words.filter((w) => {
+    const mid = div(add(w.t0, w.t1), rat(2));
+    return gte(mid, ZERO) && lt(mid, clip.duration);
+  });
+  if (kept.length === clip.words.length) return clip;
+  if (kept.length === 0) return null;
+  return { ...clip, words: kept.map((w) => ({ ...w, t0: max(w.t0, ZERO) })), text: { ...clip.text, content: kept.map((w) => w.text).join(' ') } };
+}
+
+function rippleDeleteRange(p: Project, start: Rational, end: Rational): Project {
+  if (lt(start, ZERO) || lte(end, start)) throw new EditError('invalid', 'The span to remove is empty');
+  const len = sub(end, start);
+  return {
+    ...p,
+    tracks: p.tracks.map((t) => {
+      if (t.locked || !t.clips.some((c) => gt(clipEnd(c), start))) return t;
+      const before = new Set(t.clips);
+      const clips = shiftFrom(carve(t.clips, start, end), end, sub(ZERO, len))
+        // Only clips the cut touched are re-fitted; moved ones are new objects but keep their words.
+        .map((c) => (before.has(c) || eq(c.duration, t.clips.find((o) => o.id === c.id)?.duration ?? ZERO) ? c : fitCaption(c)))
+        .filter((c): c is Clip => c !== null);
+      return { ...t, clips: clips.sort(byStart) };
+    }),
+    markers: p.markers.filter((m) => lt(m.time, start) || gte(m.time, end)).map((m) => (gte(m.time, end) ? { ...m, time: sub(m.time, len) } : m)),
+  };
+}
+
 function updateEffect(p: Project, clipId: Id, effectId: Id, fn: (e: EffectInstance, c: Clip) => EffectInstance): Project {
   return updateClip(p, clipId, (c) => ({ ...c, effects: c.effects.map((e) => (e.id === effectId ? fn(e, c) : e)) }));
 }
@@ -413,6 +445,8 @@ export function applyCommand(p: Project, cmd: Command): Project {
       return splitClips(p, cmd.clipIds, cmd.at, cmd.newIds);
     case 'deleteClips':
       return deleteClips(p, cmd.clipIds, cmd.ripple);
+    case 'rippleDeleteRange':
+      return rippleDeleteRange(p, cmd.start, cmd.end);
     case 'setLink':
       return updateClip(p, cmd.clipId, (c) => ({ ...c, linkId: cmd.linkId }));
     case 'setProp':

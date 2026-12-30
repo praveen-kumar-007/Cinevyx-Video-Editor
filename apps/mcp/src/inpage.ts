@@ -210,6 +210,14 @@ export function installPageApi(): void {
       }
       return { captions: core.captionCues(project()), note: 'Each caption is a text clip on a new track; change wording or style with the edit tool (setText).' };
     },
+    async removeSilences(thresholdDb: number, minSilence: number) {
+      project();
+      const r = await controller.removeSilences({ thresholdDb, minSilence, padding: 0.12 });
+      return { silencesRemoved: r.count, secondsRemoved: Math.round(r.seconds * 100) / 100, timeline: timeline() };
+    },
+    transcript() {
+      return core.transcriptWords(project()).map((w: any, i: number) => ({ index: i, text: w.text, start: Math.round(w.start * 100) / 100, end: Math.round(w.end * 100) / 100 }));
+    },
     subtitles(format: string) {
       project();
       return controller.subtitleText(format);

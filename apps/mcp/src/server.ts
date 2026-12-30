@@ -26,6 +26,7 @@ async function run(fn: () => Promise<{ content: Content[] }>): Promise<{ content
 const COMMANDS = `Each command is an object with a "type". Times are seconds (numbers). Clip and track ids come from get_timeline.
 - {type:"splitClips", clipIds:[id], at}
 - {type:"deleteClips", clipIds:[id], ripple:true|false}   (ripple closes the gap)
+- {type:"rippleDeleteRange", start, end}   (cuts that span of time out of every track and closes the gap; captions lose the words in it)
 - {type:"moveClips", moves:[{clipId, trackId, start}], onOverlap:"reject"|"overwrite"}
 - {type:"trimClip", clipId, edge:"start"|"end", to, mode:"normal"|"ripple"|"roll"}
 - {type:"slipClip", clipId, delta}   {type:"slideClip", clipId, delta}
@@ -232,6 +233,26 @@ function buildServer(): McpServer {
       inputSchema: { language: z.string().min(2).max(5).optional(), model: z.enum(['tiny', 'base', 'small', 'turbo']).default('small') },
     },
     ({ language, model }) => run(async () => text(await session.call('generateCaptions', language ?? null, model))),
+  );
+
+  server.registerTool(
+    'remove_silences',
+    {
+      title: 'Remove silences',
+      description: 'Finds quiet stretches in the timeline\'s sound and cuts them out of every track (picture, sound and captions), closing the gaps. One undo step.',
+      inputSchema: { thresholdDb: z.number().min(-70).max(-10).default(-40).describe('Sound below this level counts as silence'), minSilence: z.number().min(0.2).max(10).default(0.5).describe('Only silences at least this long, in seconds') },
+    },
+    ({ thresholdDb, minSilence }) => run(async () => text(await session.call('removeSilences', thresholdDb, minSilence))),
+  );
+
+  server.registerTool(
+    'get_transcript',
+    {
+      title: 'Get transcript',
+      description: 'Every spoken word with its start and end time in seconds (available after generate_captions). To cut words out of the video, use the edit tool with {type:"rippleDeleteRange", start, end} covering their times.',
+      inputSchema: {},
+    },
+    () => run(async () => text(await session.call('transcript'))),
   );
 
   server.registerTool(

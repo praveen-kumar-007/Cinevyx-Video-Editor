@@ -87,7 +87,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Smart cutout | 4 | none | none | none | |
 | Auto reframe following the subject | 4 | none | none | none | |
 | Scene detection | 4 | none | none | none | |
-| Silence and filler-word removal | 4 | none | none | none | |
+| Silence and filler-word removal | 4 | partial | partial | partial | Silence removal done and tested: quiet stretches are cut from every track with adjustable level and length. Filler removal cuts "um", "uh" and Hindi equivalents using caption word timing, but speech models often leave such sounds out of the transcript, so it catches only those that were written down. Windows and Android: same build, not run there |
 | Upscaling | 4 | none | none | none | |
 | Frame interpolation | 4 | none | none | none | |
 | Face retouching | 4 | none | none | none | |
@@ -120,7 +120,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | System share sheet | 6 | none | none | partial | Android: Kotlin save-to-Movies and share plugin written and compiled; untested on a device |
 | **Beyond** | | | | | |
 | Chat editor with plan and single undo | 5 | none | none | none | |
-| Edit by transcript | 5 | none | none | none | |
+| Edit by transcript | 5 | done | partial | partial | Select words in the transcript and remove them: picture, sound and caption text go together, as one undo step. Needs captions with word timing first. Windows and Android: same build, not run there |
 | Long video to Shorts with reasons | 5 | none | none | none | |
 | Story builder | 5 | none | none | none | |
 | Version history and side-by-side compare | 6 | none | none | none | |
@@ -128,7 +128,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Brand kits | 6 | none | none | none | |
 | Portable .cinevyx file across platforms | 1 | partial | partial | partial | Save and open with media works on web (verified by an independent ZIP tool and a second browser profile). Not yet opened on Windows or Android |
 | Plug-in loading | 6 | partial | partial | partial | Effects, filters and transitions all register through one plug-in call (`registerFx`), built-ins included. Loading plug-in files from disk is not started |
-| Control by AI assistants over MCP | 5 | done | n/a | n/a | `apps/mcp`: 20 tools (projects, import, every edit command, text, effects, captions and subtitles, frame preview, export). Runs on a PC with Chrome and drives the real engine. Tested with an MCP client over stdio and HTTP; not yet tried inside Claude Desktop, Gemini CLI or ChatGPT |
+| Control by AI assistants over MCP | 5 | done | n/a | n/a | `apps/mcp`: 22 tools (projects, import, every edit command, text, effects, captions and subtitles, silence removal, transcript, frame preview, export). Runs on a PC with Chrome and drives the real engine. Tested with an MCP client over stdio and HTTP; not yet tried inside Claude Desktop, Gemini CLI or ChatGPT |
 | **Design** | | | | | |
 | Desktop layout with resizable panels | 1 | done | done | n/a | Panel sizes are remembered |
 | Keyboard shortcuts | 1 | done | partial | n/a | Space, arrows, S, Del, Shift+Del, Ctrl+Z, Ctrl+Shift+Z, M, N, Home, End, Ctrl+E, Ctrl+I |
