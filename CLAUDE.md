@@ -27,6 +27,8 @@ test scripts find the tools themselves (`scripts/tools.mjs`, `apps/android/scrip
 | `pnpm android:install` | Install and start the debug .apk on a USB-connected phone |
 | `pnpm test:android` | Same checks inside the app on that phone (skips if none is connected) |
 | `node scripts/gen-icons.mjs` | Regenerate PNG icons from `apps/web/public/icon.svg` |
+| `pnpm mcp` | Start the MCP server on stdio (`apps/mcp`); needs `pnpm build` first |
+| `pnpm test:mcp` | MCP end-to-end test: a client edits and exports through the server |
 | `pnpm typecheck` | TypeScript strict check across the workspace |
 | `pnpm media:gen` | Generate test videos into `test-media/` |
 | `pnpm build:exe` | Windows installer in `apps/desktop/release/` |
@@ -66,6 +68,13 @@ test scripts find the tools themselves (`scripts/tools.mjs`, `apps/android/scrip
 - Interface text goes through the i18n tables (English and Hindi); no hard-coded UI strings.
 - Project format changes need a version bump and a migration with a test.
 - Commit at the end of each milestone, and at stable points inside one.
+
+## MCP server (`apps/mcp`)
+
+Runs TypeScript directly with Node's type stripping: no enums, no constructor parameter
+properties, imports with the `.ts` extension. `src/inpage.ts` is serialised into the page, so
+its function must be self-contained. New editor features reach assistants through the `edit`
+tool automatically; update the command list in `server.ts` when a command is added.
 
 ## Things that bit us (keep in mind)
 

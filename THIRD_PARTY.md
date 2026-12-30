@@ -15,6 +15,7 @@ a dependency. Only licences that allow commercial use are accepted. No GPL code 
 | Workbox runtime (inside the generated service worker) | 7.4 | MIT | Offline cache for the web app | |
 | Electron | 45.8 | MIT | Windows app shell | Bundles Chromium (BSD-style) and Node.js (MIT); their notices ship in the installer as `LICENSES.chromium.html` |
 | FFmpeg, FFprobe (BtbN `win64-lgpl-shared` build) | 9.1 | LGPL-3.0-or-later (built with `--enable-version3`, without `--enable-gpl` or `--enable-nonfree`) | Windows only: file checks, hardware-encoder detection, later native export | Run as separate programs, dynamically linked DLLs shipped unmodified next to them so users can replace them. Licence text ships in `resources/ffmpeg`. Source: https://github.com/FFmpeg/FFmpeg at the tagged version; build scripts: https://github.com/BtbN/FFmpeg-Builds |
+| Model Context Protocol SDK (`@modelcontextprotocol/sdk`), Zod, playwright-core | 1.32, 4.6, 1.66 | MIT, MIT, Apache-2.0 | MCP server (`apps/mcp`) only; not part of the web, Windows or Android apps | |
 | Capacitor (core, android) | 9.2 | MIT | Android app shell | |
 | AndroidX libraries (appcompat, core, webkit and others) | see `apps/android/android/variables.gradle` | Apache-2.0 | Android app shell | |
 | Kotlin standard library | bundled with the Android Gradle Plugin | Apache-2.0 | Android plugins | |

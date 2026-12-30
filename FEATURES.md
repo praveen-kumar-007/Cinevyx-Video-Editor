@@ -18,7 +18,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | **A. Editing** | | | | | |
 | Media import and library | 1 | done | done | partial | Video, audio and images; file picker and drag-and-drop; filmstrip and poster. Media is copied into app storage. Android: in the .apk, not yet run on a device |
 | Multiple video and audio tracks | 1 | done | partial | partial | Add tracks, layer video with opacity, hide, mute and lock. Windows: same build, layering not separately tested |
-| Text, sticker, effect, adjustment tracks | 2-3 | partial | partial | partial | Text tracks done. Sticker, effect and adjustment tracks not started |
+| Text, sticker, effect, adjustment tracks | 2-3 | partial | partial | partial | Text tracks and adjustment tracks done (an adjustment clip applies its effects to everything beneath, with a strength). Sticker tracks not started |
 | Split, trim | 1 | done | partial | partial | Windows: split, undo, redo tested in the packaged .exe; drag trim tested on web only. Android: in the .apk, not yet run on a device |
 | Ripple, roll, slip, slide | 1 | partial | partial | partial | Ripple trim and ripple delete done and tested on web. Roll works with Alt-drag but has no automated interface test. Slip and slide: logic only, no interface yet |
 | Magnetic snapping | 1 | done | partial | partial | Clip edges, playhead and markers; tested by drag on web |
@@ -29,14 +29,14 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Undo and redo for every edit | 1 | done | done | partial | Drags and batches undo as one step. Android: in the .apk, not yet run on a device |
 | Keyframes on every property | 2 | partial | partial | partial | Position, size, rotation, opacity and volume, with linear, hold and Bezier easing; survive split and trim. Text style and crop are not keyframable yet. Windows and Android: same build, not separately tested |
 | Bezier graph editor | 2 | none | none | none | Easing curves exist in the model; no graph editor interface yet |
-| Speed 0.1x to 100x | 2 | none | none | none | |
-| Speed curves | 2 | none | none | none | |
-| Reverse | 2 | none | none | none | |
-| Freeze frame | 2 | none | none | none | |
+| Speed 0.1x to 100x | 2 | done | partial | partial | Slider and presets; later clips move; trim, split and keyframes follow. Sound changes pitch with speed (no pitch correction yet). Windows and Android: same build, not separately tested there |
+| Speed curves | 2 | none | none | none | Constant speed only |
+| Reverse | 2 | partial | partial | partial | Picture plays backwards in preview and export. A reversed clip is silent: reverse audio is not built |
+| Freeze frame | 2 | done | partial | partial | Holds the frame under the playhead for two seconds; trim to any length. Windows and Android: same build, not separately tested there |
 | Smooth slow motion (frame interpolation) | 4 | none | none | none | |
 | Crop and transform | 2 | partial | partial | partial | Position, size, rotation done (sliders, no on-canvas handles yet). Crop done as an effect with soft edges |
 | Masks | 2 | partial | partial | partial | Oval, box, line, star and heart masks with feather, rotation and invert, as effects. No on-canvas handles or free-drawn masks yet |
-| Blend modes | 2 | none | none | none | |
+| Blend modes | 2 | done | partial | partial | Multiply, screen, overlay, soft light, add, darken, lighten, difference. Windows and Android: same build, not separately tested there |
 | Picture-in-picture | 2 | done | partial | partial | Layer a clip on a second track, then size and position it. Windows and Android: same build, not separately tested |
 | Chroma key | 3 | partial | partial | partial | Green-screen effect with tolerance, softness and colour-cast removal, tested by layering. No colour picker on the preview yet |
 | Canvas 9:16, 16:9, 1:1, 4:5, custom | 1 | done | partial | partial | Presets and custom size; media is fitted inside the canvas |
@@ -128,6 +128,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Brand kits | 6 | none | none | none | |
 | Portable .cinevyx file across platforms | 1 | partial | partial | partial | Save and open with media works on web (verified by an independent ZIP tool and a second browser profile). Not yet opened on Windows or Android |
 | Plug-in loading | 6 | partial | partial | partial | Effects, filters and transitions all register through one plug-in call (`registerFx`), built-ins included. Loading plug-in files from disk is not started |
+| Control by AI assistants over MCP | 5 | done | n/a | n/a | `apps/mcp`: 17 tools (projects, import, every edit command, text, effects, frame preview, export). Runs on a PC with Chrome and drives the real engine. Tested with an MCP client over stdio and HTTP; not yet tried inside Claude Desktop, Gemini CLI or ChatGPT |
 | **Design** | | | | | |
 | Desktop layout with resizable panels | 1 | done | done | n/a | Panel sizes are remembered |
 | Keyboard shortcuts | 1 | done | partial | n/a | Space, arrows, S, Del, Shift+Del, Ctrl+Z, Ctrl+Shift+Z, M, N, Home, End, Ctrl+E, Ctrl+I |

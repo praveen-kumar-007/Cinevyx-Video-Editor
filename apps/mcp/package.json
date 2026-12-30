@@ -1,0 +1,17 @@
+{
+  "name": "@cinevyx/mcp",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "MCP server that lets AI assistants edit video with Cinevyx",
+  "bin": { "cinevyx-mcp": "src/server.ts" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "start:http": "node src/server.ts --http 8787"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "playwright-core": "^1.66.1",
+    "zod": "^4.0.0"
+  }
+}

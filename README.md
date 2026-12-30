@@ -34,6 +34,16 @@ pnpm test:pwa       # offline and install test on the production build
 pnpm test:exe       # the Windows app
 ```
 
+## Let an AI assistant edit for you (MCP)
+
+Cinevyx has an MCP server, so Claude, Gemini and other assistants can import, edit and export
+video with the full editor. Setup and the list of tools: [apps/mcp/README.md](apps/mcp/README.md).
+
+```
+pnpm build
+pnpm test:mcp       # an MCP client edits and exports a video through the server
+```
+
 ## Testing on your Android phone
 
 Nothing has been run on a real phone yet. To test:

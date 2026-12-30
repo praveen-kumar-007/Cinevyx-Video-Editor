@@ -1,3 +1,5 @@
+import * as core from '@cinevyx/core';
+import { getFx, listFx } from '@cinevyx/engine';
 import { App, controller, useStore } from '@cinevyx/ui';
 import '@cinevyx/ui/styles.css';
 import { StrictMode } from 'react';
@@ -11,7 +13,8 @@ if (!inShell && import.meta.env.PROD && 'serviceWorker' in navigator) {
 }
 
 // Handle for automated tests and for debugging from the console.
-(globalThis as { __cinevyx?: unknown }).__cinevyx = { controller, useStore };
+// Also the entry point the MCP server (apps/mcp) drives the editor through.
+(globalThis as { __cinevyx?: unknown }).__cinevyx = { controller, useStore, core, fx: { getFx, listFx } };
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
