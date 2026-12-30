@@ -91,7 +91,7 @@ function encoders() {
 function createWindow() {
   const win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600,
-    backgroundColor: '#0d0f14', autoHideMenuBar: true, title: 'Cinevyx Video Editor',
+    backgroundColor: '#070708', autoHideMenuBar: true, title: 'Cinevyx Video Editor',
     webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.webContents.setWindowOpenHandler(({ url }) => {

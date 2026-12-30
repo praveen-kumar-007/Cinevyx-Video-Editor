@@ -3,7 +3,7 @@
   "appName": "Cinevyx",
   "webDir": "../web/dist",
   "android": {
-    "backgroundColor": "#0d0f14"
+    "backgroundColor": "#020202"
   },
   "server": {
     "androidScheme": "https"

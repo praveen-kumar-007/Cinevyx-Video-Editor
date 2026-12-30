@@ -30,8 +30,8 @@ export default defineConfig({
         start_url: './',
         scope: './',
         display: 'standalone',
-        background_color: '#0d0f14',
-        theme_color: '#0d0f14',
+        background_color: '#070708',
+        theme_color: '#070708',
         categories: ['photo', 'video', 'productivity'],
         icons: [
           { src: 'icon-192.png', sizes: '192x192', type: 'image/png' },

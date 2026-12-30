@@ -95,3 +95,7 @@ knowledge (the captions panel says so and shows the size), and cached on the dev
 ## Original work
 
 The Cinevyx name, logo, interface design and all shaders are original to this project.
+
+## Brand logo
+
+`branding/logo.png` (the Cinevyx film-strip "C" with the name) was supplied by the project owner on 30 December 2026 as the brand logo. Every icon and splash image is generated from it by `scripts/gen-icons.mjs`. The owner is responsible for the rights to this image.
