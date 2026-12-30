@@ -1,0 +1,6 @@
+# Read by Netlify and Cloudflare Pages. Cinevyx needs these on every response
+# (cross-origin isolation), or the editor falls back to slower single-threaded AI.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
