@@ -2,28 +2,31 @@
 
 Status words: **done** (built and tested on that platform), **partial** (works with stated gaps,
 or built but not yet tested there), **none** (not started). M = planned milestone.
-Last updated: 2026-12-30 (Milestone 0 complete on Web and Windows; Android built but not device-tested).
+Last updated: 2026-12-30 (Milestone 1 on Web and Windows; Android builds but is not device-tested).
+
+Windows runs the same web build inside Electron. A Windows cell says "done" only when the packaged
+.exe passed its own test of that feature; otherwise it says "partial" even though the code is shared.
 
 | Feature | M | Web | Windows | Android | Notes |
 |---|---|---|---|---|---|
 | **Foundation** | | | | | |
-| Decode, preview, export one clip (proof) | 0 | done | done | partial | Web: 13 Playwright tests incl. ffprobe and preview-vs-export frame match. Windows: same checks in the packaged .exe. Android: .apk and .aab build; not yet run on a device (none connected, emulator acceleration off) |
+| Decode, preview, export one clip (proof) | 0 | done | done | partial | Superseded by the editor rows below. Android: in the .apk, not yet run on a device |
 | Capability detection with explanations | 0 | done | done | partial | Android untested on a device |
 | SQLite on OPFS project database | 0 | done | done | partial | Persists across restarts (verified on Windows). Android untested on a device |
-| PWA install and offline use | 1 | none | n/a | n/a | |
-| English and Hindi interface | 1 | partial | partial | partial | Proof screen only; both languages tested |
+| PWA install and offline use | 1 | done | n/a | n/a | Install manifest and service worker; full editing verified with the network cut |
+| English and Hindi interface | 1 | done | partial | partial | Every string exists in both languages. Windows tested in English only. Android: in the .apk, not yet run on a device |
 | **A. Editing** | | | | | |
-| Media import and library | 1 | none | none | none | |
-| Multiple video and audio tracks | 1 | none | none | none | |
+| Media import and library | 1 | done | done | partial | Video, audio and images; file picker and drag-and-drop; filmstrip and poster. Media is copied into app storage. Android: in the .apk, not yet run on a device |
+| Multiple video and audio tracks | 1 | done | partial | partial | Add tracks, layer video with opacity, hide, mute and lock. Windows: same build, layering not separately tested |
 | Text, sticker, effect, adjustment tracks | 2-3 | none | none | none | |
-| Split, trim | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
-| Ripple, roll, slip, slide | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
-| Magnetic snapping | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
-| Markers | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet |
+| Split, trim | 1 | done | partial | partial | Windows: split, undo, redo tested in the packaged .exe; drag trim tested on web only. Android: in the .apk, not yet run on a device |
+| Ripple, roll, slip, slide | 1 | partial | partial | partial | Ripple trim and ripple delete done and tested on web. Roll works with Alt-drag but has no automated interface test. Slip and slide: logic only, no interface yet |
+| Magnetic snapping | 1 | done | partial | partial | Clip edges, playhead and markers; tested by drag on web |
+| Markers | 1 | partial | partial | partial | Add and remove at the playhead; no labels or colours yet |
 | Grouping | 2 | none | none | none | |
 | Compound clips | 2 | none | none | none | |
 | Multicam | 3 | none | none | none | |
-| Undo and redo for every edit | 1 | partial | partial | partial | Editing logic done and unit-tested in `packages/core`; no interface yet. A batch undoes as one step |
+| Undo and redo for every edit | 1 | done | done | partial | Drags and batches undo as one step. Android: in the .apk, not yet run on a device |
 | Keyframes on every property | 2 | none | none | none | |
 | Bezier graph editor | 2 | none | none | none | |
 | Speed 0.1x to 100x | 2 | none | none | none | |
@@ -34,11 +37,11 @@ Last updated: 2026-12-30 (Milestone 0 complete on Web and Windows; Android built
 | Crop and transform | 2 | none | none | none | |
 | Masks | 2 | none | none | none | |
 | Blend modes | 2 | none | none | none | |
-| Picture-in-picture | 2 | none | none | none | |
+| Picture-in-picture | 2 | partial | partial | partial | Layering and opacity work; position and scale come with transforms in Milestone 2 |
 | Chroma key | 3 | none | none | none | |
-| Canvas 9:16, 16:9, 1:1, 4:5, custom | 1 | none | none | none | |
-| Proxies | 1 | none | none | none | |
-| Autosave and crash recovery | 1 | none | none | none | |
+| Canvas 9:16, 16:9, 1:1, 4:5, custom | 1 | done | partial | partial | Presets and custom size; media is fitted inside the canvas |
+| Proxies | 1 | none | none | none | Moved to Milestone 2 |
+| Autosave and crash recovery | 1 | done | done | partial | Every edit is in SQLite within a second; reopening restores project and media. A restore point is kept each time a project is opened. Android: in the .apk, not yet run on a device |
 | **B. Look** | | | | | |
 | 40+ transitions | 3 | none | none | none | Count tracked here as they land |
 | 60+ effects | 3 | none | none | none | |
@@ -66,8 +69,8 @@ Last updated: 2026-12-30 (Milestone 0 complete on Web and Windows; Android built
 | Bilingual captions | 4 | none | none | none | |
 | SRT, VTT, ASS import and export | 4 | none | none | none | |
 | **D. Audio** | | | | | |
-| Waveforms | 1 | none | none | none | |
-| Fades and volume keyframes | 2 | none | none | none | |
+| Waveforms | 1 | done | partial | partial | Computed in the worker, drawn on audio clips |
+| Fades and volume keyframes | 2 | partial | partial | partial | Per-clip volume only (verified in exported audio); fades and keyframes in Milestone 2 |
 | Equaliser | 2 | none | none | none | |
 | Compressor and limiter | 2 | none | none | none | |
 | Loudness normalisation | 2 | none | none | none | |
@@ -101,8 +104,8 @@ Last updated: 2026-12-30 (Milestone 0 complete on Web and Windows; Android built
 | Voice cloning with consent check | 5 | none | none | none | |
 | Optional proxy for blocked browser calls | 5 | none | n/a | n/a | |
 | **G. Export** | | | | | |
-| MP4 H.264 | 1 | partial | partial | partial | Single clip only so far. Verified with ffprobe on Web and Windows |
-| WebM (VP9, AV1) | 1 | partial | partial | partial | VP9 + Opus single clip verified on Web; AV1 not yet offered |
+| MP4 H.264 | 1 | done | done | partial | Whole timeline with mixed audio. ffprobe: codec, size, exact frame count, A/V start within one frame; pictures match the preview. Android: in the .apk, not yet run on a device |
+| WebM (VP9, AV1) | 1 | partial | partial | partial | VP9 + Opus done and verified on web; AV1 not offered yet |
 | HEVC, AV1 in MP4 | 6 | none | none | none | Where the device supports it |
 | MOV, ProRes | 6 | none | none | none | ProRes: Windows only (native FFmpeg) |
 | GIF | 6 | none | none | none | |
@@ -110,7 +113,7 @@ Last updated: 2026-12-30 (Milestone 0 complete on Web and Windows; Android built
 | Image sequence | 6 | none | none | none | |
 | Up to 4K60 | 6 | none | none | none | |
 | 8K | 6 | n/a | none | n/a | Capable Windows PCs only |
-| Presets (YouTube, Reels, Shorts, Facebook) | 1 | none | none | none | |
+| Presets (YouTube, Reels, Shorts, Facebook) | 1 | done | partial | partial | With a hint when the canvas shape does not suit the preset |
 | Hardware encoders NVENC, QSV, AMF | 6 | n/a | partial | n/a | Bundled FFmpeg finds working NVENC and QSV encoders on this PC; not yet used for export. AMF cannot be tested here |
 | Batch queue | 6 | n/a | none | n/a | |
 | Background export (foreground service) | 6 | n/a | n/a | none | |
@@ -123,10 +126,10 @@ Last updated: 2026-12-30 (Milestone 0 complete on Web and Windows; Android built
 | Version history and side-by-side compare | 6 | none | none | none | |
 | Templates with replaceable media | 6 | none | none | none | |
 | Brand kits | 6 | none | none | none | |
-| Portable .cinevyx file across platforms | 1 | partial | partial | partial | Versioned JSON format with round-trip test; no packaging with media yet |
+| Portable .cinevyx file across platforms | 1 | partial | partial | partial | Save and open with media works on web (verified by an independent ZIP tool and a second browser profile). Not yet opened on Windows or Android |
 | Plug-in loading | 6 | none | none | none | |
 | **Design** | | | | | |
-| Desktop layout with resizable panels | 1 | none | none | n/a | |
-| Keyboard shortcuts | 1 | none | none | n/a | |
-| Touch layout for phones | 2 | none | n/a | none | |
-| Empty, loading and error states | 1+ | none | none | none | |
+| Desktop layout with resizable panels | 1 | done | done | n/a | Panel sizes are remembered |
+| Keyboard shortcuts | 1 | done | partial | n/a | Space, arrows, S, Del, Shift+Del, Ctrl+Z, Ctrl+Shift+Z, M, N, Home, End, Ctrl+E, Ctrl+I |
+| Touch layout for phones | 2 | partial | n/a | partial | Preview on top, timeline below, bottom bar with sheets. Touch gestures (pinch zoom, long-press move) are Milestone 2 |
+| Empty, loading and error states | 1+ | partial | partial | partial | Done for every Milestone 1 screen; later screens as they are built |

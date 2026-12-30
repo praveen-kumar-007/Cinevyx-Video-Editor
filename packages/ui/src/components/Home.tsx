@@ -82,7 +82,13 @@ export function Home() {
             </section>
 
             <section className="min-w-0 flex-1">
-              <h2 className="mb-3 text-sm font-semibold">{t('home.title')}</h2>
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold">{t('home.title')}</h2>
+                <button type="button" data-testid="open-file" className="cx-btn-ghost gap-1.5" onClick={() => void controller.pickAndOpenProjectFile()}>
+                  <Icon name="folder" size={15} />
+                  {t('home.openFile')}
+                </button>
+              </div>
               {dbPersistent === false && <p className="mb-3 rounded-xl border border-warn/40 bg-warn/10 p-3 text-xs">{t('home.noDb')}</p>}
               {problems.filter((p) => !p.blocking).map((p) => (
                 <p key={p.id} data-testid={`problem-${p.id}`} className="mb-3 rounded-xl border border-warn/40 bg-warn/10 p-3 text-xs">{t(`problem.${p.id}`)}</p>

@@ -177,6 +177,28 @@ Stack problems found and settled:
 - **WebGPU adapter choice**: Chrome on Windows ignores the high-performance hint and picked the
   Intel GPU; the Windows app forces the NVIDIA GPU.
 
+## 7b. Milestone 1 result (2026-12-30)
+
+Working editor on Web and Windows: projects (create, list, reopen, delete), import of video,
+audio and images, multi-track timeline (drag to move, drag edges to trim, snapping, ripple, roll,
+split, delete, markers, lock, mute, hide), undo and redo, inspector, autosave to SQLite, media
+kept in OPFS, export of the whole timeline with mixed audio, export presets, portable .cinevyx
+file, installable offline PWA, English and Hindi.
+
+Tests: 28 unit tests, 22 browser tests (desktop and phone sizes), 1 offline PWA test, 3 tests on
+the packaged .exe. Measured: 500 clips, 13 to 27 ms per live drag update.
+
+Not finished in Milestone 1 and carried forward:
+
+- Proxies (to Milestone 2).
+- Slip and slide have tested logic but no interface gesture yet.
+- Audio resampling uses linear interpolation; fine for preview, to be replaced by a windowed
+  resampler before the audio milestone is called done.
+- Stored media is copied into app storage on import (doubles disk use for the session's files).
+  On Windows this should become a reference to the original file (Milestone 6, native file access).
+- Media deleted from a project stays in app storage until the project is deleted.
+- Android: everything is in the .apk but nothing has been run on a device.
+
 ## 8. Testing
 
 - Vitest for core (time maths, commands, ripple/roll/slip/slide, migrations) and engine units.

@@ -81,6 +81,7 @@ function TopBar() {
         <p data-testid="save-state" className="truncate text-[11px] text-muted">{dbPersistent ? t(`save.${saveState}`) : t('save.memory')}</p>
       </div>
       <div className="ml-auto flex items-center gap-0.5">
+        <IconButton icon="file" testId="save-file" label={t('top.saveFile')} onClick={() => void controller.saveProjectFile()} />
         <IconButton icon="undo" testId="undo" label={undoLabel} disabled={!history || !canUndo(history)} onClick={() => controller.undo()} />
         <IconButton icon="redo" testId="redo" label={redoLabel} disabled={!history || !canRedo(history)} onClick={() => controller.redo()} />
         <button type="button" data-testid="lang" className="cx-btn-ghost mx-1 hidden sm:inline-flex" onClick={() => controller.setLang(lang === 'en' ? 'hi' : 'en')}>

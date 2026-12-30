@@ -1,7 +1,8 @@
 import {
   type Asset, type Clip, type Command, EditError, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
-  clipEnd, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, lt, max, mul, newId, parseProject,
-  projectDuration, rat, redo, serializeProject, snapToFrame, toSeconds, undo, withLinked,
+  clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, lt, max, mul,
+  newId, parseProject, projectDuration, rat, readZipDirectory, redo, serializeProject, snapToFrame, toSeconds, undo, withFreshIds, withLinked, writeZip,
+  ZipError, type ZipSource,
 } from '@cinevyx/core';
 import { EngineClient, EngineError, type ExportSettings, type MediaInfo, type RendererBackend, type Snapshot } from '@cinevyx/engine';
 import { type DbClient, type ExportTarget, findProblems, getPlatform } from '@cinevyx/platform';
@@ -28,6 +29,7 @@ function toNotice(err: unknown): Notice {
     const key = `edit.${err.code}`;
     if (isMessageKey(key)) return { kind: 'error', key };
   }
+  if (err instanceof ZipError) return { kind: 'error', key: 'error.project-not-a-project' };
   if (err instanceof ProjectFormatError) {
     const key = `error.project-${err.code}`;
     if (isMessageKey(key)) return { kind: 'error', key };
@@ -224,6 +226,97 @@ class Controller {
       /* nothing stored */
     }
     await this.refreshProjects();
+  }
+
+  /**
+   * Saves the project and its media as one portable `.cinevyx` file that opens on the web,
+   * Windows and Android. Streams from app storage to the target; returns the target written.
+   */
+  async saveProjectFile(forceAppStorage = false): Promise<ExportTarget | null> {
+    const p = this.project;
+    if (!p) return null;
+    const safe = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'cinevyx';
+    const name = `${safe}.cinevyx`;
+    let target: ExportTarget | null = null;
+    try {
+      target = forceAppStorage ? await this.appStorageTarget(name) : await this.platform.createExportTarget(name, 'application/zip', 'Cinevyx project');
+      if (!target) return null;
+      this.info('file.saving');
+      const json = new TextEncoder().encode(serializeProject(p));
+      const sources: ZipSource[] = [{
+        name: 'project.json',
+        size: json.length,
+        crc32: crc32End(crc32Update(crc32Start, json)),
+        async *chunks() {
+          yield json;
+        },
+      }];
+      const dir = await mediaDir();
+      for (const asset of Object.values(p.assets)) {
+        let file: File;
+        try {
+          file = await (await dir.getFileHandle(asset.id)).getFile();
+        } catch {
+          continue; // Missing media is left out; the project still opens, with that clip offline.
+        }
+        // First pass computes the checksum, the second writes; neither holds the file in memory.
+        let crc = crc32Start;
+        for await (const chunk of file.stream() as unknown as AsyncIterable<Uint8Array>) crc = crc32Update(crc, chunk);
+        sources.push({ name: `media/${asset.id}`, size: file.size, crc32: crc32End(crc), chunks: () => file.stream() as unknown as AsyncIterable<Uint8Array> });
+      }
+      const writable = await target.handle.createWritable();
+      try {
+        for await (const chunk of writeZip(sources)) await writable.write(chunk);
+        await writable.close();
+      } catch (err) {
+        await writable.abort().catch(() => undefined);
+        throw err;
+      }
+      this.info('file.saved', { name: target.name });
+      if (target.location === 'app-storage' && !forceAppStorage) await this.platform.deliverExport(target);
+      return target;
+    } catch (err) {
+      if (target) await this.removeTarget(target);
+      this.notify(toNotice(err));
+      return null;
+    }
+  }
+
+  async pickAndOpenProjectFile(): Promise<void> {
+    const file = await this.platform.pickProjectFile();
+    if (file) await this.openProjectFile(file);
+  }
+
+  /** Opens a `.cinevyx` file as a new project. Media is copied into app storage straight from the file. */
+  async openProjectFile(file: File): Promise<boolean> {
+    try {
+      const entries = await readZipDirectory(async (offset, length) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()), file.size);
+      const doc = entries.find((e) => e.name === 'project.json');
+      if (!doc) throw new ZipError('No project inside');
+      const parsed = parseProject(await file.slice(doc.offset, doc.offset + doc.size).text());
+      const { project, assetIds } = withFreshIds(parsed);
+      if (this.state.caps?.opfs) {
+        const dir = await mediaDir();
+        for (const [oldId, newAssetId] of assetIds) {
+          const entry = entries.find((e) => e.name === `media/${oldId}`);
+          if (!entry) continue;
+          const handle = await dir.getFileHandle(newAssetId, { create: true });
+          await file.slice(entry.offset, entry.offset + entry.size).stream().pipeTo(await handle.createWritable());
+        }
+      }
+      if (this.db) {
+        const now = Date.now();
+        await this.db.exec('INSERT INTO projects (id, name, format_version, doc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [
+          project.id, project.name, project.formatVersion, serializeProject(project), now, now,
+        ]);
+        await this.refreshProjects();
+      }
+      this.info('file.opened', { name: project.name });
+      return true;
+    } catch (err) {
+      this.notify(toNotice(err));
+      return false;
+    }
   }
 
   private scheduleSave(): void {

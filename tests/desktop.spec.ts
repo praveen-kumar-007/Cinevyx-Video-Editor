@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Browser, type ElectronApplication, type Page, _electron, chromium, expect, test } from '@playwright/test';
-import { addToTimeline, app, brightness, exportToDisk, ffmpegFrame, ffprobe, importMedia, meanDiff, media, newProject, outDir, snapshot } from './helpers';
+import { addToTimeline, app, brightness, clips, exportToDisk, ffmpegFrame, ffprobe, importMedia, meanDiff, media, newProject, outDir, seek, snapshot } from './helpers';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** Set CINEVYX_EXE to the installed or unpacked .exe to test the packaged app instead of the source tree. */
@@ -67,6 +67,15 @@ test('Windows app starts isolated, with GPU rendering, on-disk SQLite and native
 
 test('Windows app edits, previews and exports; native FFprobe accepts the result', async () => {
   await projectWithClip(page);
+  // Split with the toolbar, undo and redo with the keyboard.
+  await seek(page, 2);
+  await page.getByTestId('split').click();
+  expect(await clips(page)).toHaveLength(4);
+  await page.keyboard.press('Control+z');
+  expect(await clips(page)).toHaveLength(2);
+  await page.keyboard.press('Control+Shift+z');
+  expect(await clips(page)).toHaveLength(4);
+  await expect(page.getByTestId('save-state')).toHaveText('Saved', { timeout: 10_000 });
   const before = await snapshot(page, 2);
   expect(brightness(before)).toBeGreaterThan(20);
 

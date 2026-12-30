@@ -1,4 +1,4 @@
-import { FORMAT_VERSION, type Project, type Track, newId } from './model';
+import { FORMAT_VERSION, type Id, type Project, type Track, newId } from './model';
 import { FPS, type Rational } from './time';
 
 export function createProject(name: string, canvas = { width: 1920, height: 1080 }, frameRate: Rational = FPS.f30): Project {
@@ -48,4 +48,20 @@ export function parseProject(json: string): Project {
   for (let v = version; v < FORMAT_VERSION; v++) doc = MIGRATIONS[v - 1]!(doc);
   doc['formatVersion'] = FORMAT_VERSION;
   return doc as unknown as Project;
+}
+
+/**
+ * Gives a project and its assets fresh ids. Used when opening a project file, so an imported
+ * copy never shares stored media with the project it was saved from.
+ */
+export function withFreshIds(p: Project): { project: Project; assetIds: Map<Id, Id> } {
+  const assetIds = new Map<Id, Id>();
+  for (const id of Object.keys(p.assets)) assetIds.set(id, newId('a'));
+  const project: Project = {
+    ...p,
+    id: newId('p'),
+    assets: Object.fromEntries(Object.values(p.assets).map((a) => [assetIds.get(a.id)!, { ...a, id: assetIds.get(a.id)! }])),
+    tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, assetId: assetIds.get(c.assetId) ?? c.assetId })) })),
+  };
+  return { project, assetIds };
 }

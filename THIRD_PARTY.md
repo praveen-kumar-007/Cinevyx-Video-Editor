@@ -12,6 +12,7 @@ a dependency. Only licences that allow commercial use are accepted. No GPL code 
 | Tailwind CSS | 4.3 | MIT | Styles (build-time; generated CSS ships) | |
 | Mediabunny | 1.66 | MPL-2.0 | Reading and writing MP4, MOV, WebM, MKV and audio files | File-level copyleft: changes to Mediabunny's own files must be published. We use it unmodified |
 | SQLite (WASM build, `@sqlite.org/sqlite-wasm`) | 3.55 | Public domain (SQLite), Apache-2.0 (wrapper) | Project database on OPFS | |
+| Workbox runtime (inside the generated service worker) | 7.4 | MIT | Offline cache for the web app | |
 | Electron | 45.8 | MIT | Windows app shell | Bundles Chromium (BSD-style) and Node.js (MIT); their notices ship in the installer as `LICENSES.chromium.html` |
 | FFmpeg, FFprobe (BtbN `win64-lgpl-shared` build) | 9.1 | LGPL-3.0-or-later (built with `--enable-version3`, without `--enable-gpl` or `--enable-nonfree`) | Windows only: file checks, hardware-encoder detection, later native export | Run as separate programs, dynamically linked DLLs shipped unmodified next to them so users can replace them. Licence text ships in `resources/ffmpeg`. Source: https://github.com/FFmpeg/FFmpeg at the tagged version; build scripts: https://github.com/BtbN/FFmpeg-Builds |
 | Capacitor (core, android) | 9.2 | MIT | Android app shell | |
@@ -38,6 +39,7 @@ are royalty-free.
 |---|---|
 | TypeScript 7.1 | Apache-2.0 |
 | Vite 8.4, @vitejs/plugin-react, @tailwindcss/vite | MIT |
+| vite-plugin-pwa 2.0, workbox-build 7.4 | MIT |
 | pnpm 12 | MIT |
 | Vitest 5.1 | MIT |
 | Playwright 1.66 | Apache-2.0 |

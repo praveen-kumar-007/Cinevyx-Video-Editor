@@ -15,11 +15,20 @@ export class WebPlatform implements Platform {
   }
 
   pickMediaFiles(): Promise<File[]> {
+    return this.pick(MEDIA_ACCEPT, true);
+  }
+
+  async pickProjectFile(): Promise<File | null> {
+    // Android's picker does not know the .cinevyx extension, so generic types are accepted too.
+    return (await this.pick('.cinevyx,application/zip,application/octet-stream', false))[0] ?? null;
+  }
+
+  private pick(accept: string, multiple: boolean): Promise<File[]> {
     return new Promise((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.multiple = true;
-      input.accept = MEDIA_ACCEPT;
+      input.multiple = multiple;
+      input.accept = accept;
       input.style.display = 'none';
       document.body.appendChild(input);
       const done = (files: File[]) => {
@@ -32,12 +41,12 @@ export class WebPlatform implements Platform {
     });
   }
 
-  async createExportTarget(suggestedName: string, mime: string): Promise<ExportTarget | null> {
+  async createExportTarget(suggestedName: string, mime: string, description = 'Video'): Promise<ExportTarget | null> {
     const picker = (globalThis as { showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle> }).showSaveFilePicker;
     if (picker && this.useSavePicker()) {
       try {
         const ext = suggestedName.slice(suggestedName.lastIndexOf('.'));
-        const handle = await picker({ suggestedName, types: [{ description: 'Video', accept: { [mime]: [ext] } }] });
+        const handle = await picker({ suggestedName, types: [{ description, accept: { [mime]: [ext] } }] });
         return { handle, name: handle.name, location: 'user-file' };
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return null;

@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Page, expect, test } from '@playwright/test';
 import { addToTimeline, app, boot, brightness, clips, durationSec, exportToDisk, ffmpegFrame, ffprobe, importMedia, meanDiff, meanVolumeDb, media, newProject, outDir, seek, snapshot } from './helpers';
@@ -249,6 +251,36 @@ test('audio-only and image clips, track mute, and levels reach the export', asyn
   expect(level - meanVolumeDb(quiet, 5.5, 8.5)).toBeLessThan(7);
 });
 
+test('two video tracks are layered, and opacity blends them', async ({ page }, info) => {
+  desktopOnly(info.project.name);
+  await projectWithClip(page);
+  const [photo] = await importMedia(page, [media('photo.png')]);
+  const below = await snapshot(page, 2);
+  // Put the photo on a second video track above the clip, covering the whole frame.
+  await app(page, ({ controller }) => controller.addTrack('video'));
+  await app(page, ({ controller, useStore }, assetId) => {
+    const top = useStore.getState().history.present.tracks.filter((t: any) => t.kind === 'video')[1];
+    controller.edit({ type: 'insertClips', mode: 'overwrite', items: [{ trackId: top.id, clip: { id: 'overlay', assetId, start: { n: 0, d: 1 }, duration: { n: 5, d: 1 }, sourceIn: { n: 0, d: 1 }, linkId: null, level: 1 } }] }, 'history.add-clip');
+  }, photo);
+  await expect(page.getByTestId('lane-video')).toHaveCount(2);
+  const above = await snapshot(page, 2);
+  expect(meanDiff(below, above)).toBeGreaterThan(10);
+  // At 50% opacity the picture sits between the two.
+  await app(page, ({ controller }) => controller.edit({ type: 'setClip', clipId: 'overlay', level: 0.5 }, 'history.level'));
+  const mixed = await snapshot(page, 2);
+  const toBelow = meanDiff(mixed, below);
+  const toAbove = meanDiff(mixed, above);
+  expect(toBelow).toBeGreaterThan(3);
+  expect(toAbove).toBeGreaterThan(3);
+  expect(toBelow + toAbove).toBeLessThan(meanDiff(below, above) * 1.15);
+  // Hiding the top track shows the clip underneath again.
+  await app(page, ({ controller, useStore }) => {
+    const top = useStore.getState().history.present.tracks.filter((t: any) => t.kind === 'video')[1];
+    controller.edit({ type: 'setTrack', trackId: top.id, hidden: true }, 'history.track');
+  });
+  expect(meanDiff(await snapshot(page, 2), below)).toBeLessThan(1);
+});
+
 test('a phone-style rotated video is shown upright, matching FFmpeg', async ({ page }, info) => {
   desktopOnly(info.project.name);
   await boot(page);
@@ -284,6 +316,48 @@ test('projects are saved automatically and reopen with their media after a reloa
   await page.getByTestId('delete-project').click();
   await page.getByTestId('confirm-delete').click();
   await expect(page.getByTestId('home')).toContainText('No projects yet');
+});
+
+test('a .cinevyx project file carries the project and its media to another device', async ({ page }, info) => {
+  desktopOnly(info.project.name);
+  await projectWithClip(page);
+  await seek(page, 2);
+  await page.keyboard.press('s');
+  await expect.poll(() => app(page, ({ useStore }) => Object.values(useStore.getState().assetUi).every((u: any) => u.status === 'ready')), { timeout: 20_000 }).toBe(true);
+  const before = await snapshot(page, 3);
+
+  // Save to app storage, then copy the file out of the browser.
+  const b64 = await page.evaluate(async () => {
+    const target = await (globalThis as any).__cinevyx.controller.saveProjectFile(true);
+    const bytes = new Uint8Array(await (await target.handle.getFile()).arrayBuffer());
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(bin);
+  });
+  const path = join(outDir, 'm1-project.cinevyx');
+  writeFileSync(path, Buffer.from(b64, 'base64'));
+  // An independent ZIP tool accepts it and verifies every checksum.
+  const listing = execFileSync('unzip', ['-t', path], { encoding: 'utf8' });
+  expect(listing).toContain('project.json');
+  expect(listing).toMatch(/No errors detected/);
+
+  // "Another device": a fresh browser profile opens the file through the picker.
+  const other = await page.context().browser()!.newContext();
+  const page2 = await other.newPage();
+  await boot(page2);
+  const [chooser] = await Promise.all([page2.waitForEvent('filechooser'), page2.getByTestId('open-file').click()]);
+  await chooser.setFiles(path);
+  await expect(page2.getByTestId('project-row')).toHaveCount(1, { timeout: 30_000 });
+  await page2.getByTestId('open-project').click();
+  await expect(page2.getByTestId('clip')).toHaveCount(4);
+  await expect.poll(() => app(page2, ({ useStore }) => Object.values(useStore.getState().assetUi).map((u: any) => u.status)), { timeout: 20_000 }).toEqual(['ready']);
+  expect(meanDiff(before, await snapshot(page2, 3))).toBeLessThan(1);
+  await other.close();
+
+  // Something that is not a project file is refused politely.
+  await page.getByTestId('back').click();
+  expect(await page.evaluate(() => (globalThis as any).__cinevyx.controller.openProjectFile(new File(['hello'], 'x.cinevyx')))).toBe(false);
+  await expect(page.getByTestId('error')).toContainText('not a Cinevyx project');
 });
 
 test('WebGL2 fallback draws the same timeline picture as WebGPU', async ({ page }, info) => {

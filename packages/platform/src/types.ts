@@ -66,7 +66,9 @@ export interface Platform {
   /** Opens the system file picker. Returns an empty list if the user cancels. */
   pickMediaFiles(): Promise<File[]>;
   /** Where an export will be written. Returns null if the user cancels. */
-  createExportTarget(suggestedName: string, mime: string): Promise<ExportTarget | null>;
+  createExportTarget(suggestedName: string, mime: string, description?: string): Promise<ExportTarget | null>;
+  /** Lets the user choose a `.cinevyx` project file. Null if they cancel. */
+  pickProjectFile(): Promise<File | null>;
   /** Hands a finished export to the user (download, reveal or share, depending on platform). */
   deliverExport(target: ExportTarget): Promise<'saved' | 'downloaded' | 'shared'>;
   /** Checks a finished file with native FFprobe where it exists. Null when not available. */
