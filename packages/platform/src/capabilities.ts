@@ -1,43 +1,41 @@
+import { type EncoderSupport, probeEncoders } from './encode-probe';
 import type { Capabilities, CapabilityProblem, PlatformKind } from './types';
 
-async function canEncodeVideo(codec: string): Promise<boolean> {
-  if (typeof VideoEncoder === 'undefined') return false;
+const SUPPORT_KEY = 'cinevyx.encoders.v1';
+
+/** Encoder support measured on an earlier start of the same browser version, or null. */
+function rememberedEncoders(): EncoderSupport | null {
   try {
-    const r = await VideoEncoder.isConfigSupported({ codec, width: 1920, height: 1080, bitrate: 8_000_000, framerate: 30 });
-    return r.supported === true;
+    const saved = JSON.parse(globalThis.localStorage?.getItem(SUPPORT_KEY) ?? 'null') as { ua: string; support: EncoderSupport } | null;
+    return saved && saved.ua === navigator.userAgent ? saved.support : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** Sizes tried, largest first: 16K, 8K, 4K, 1080p. */
-const SIZES: readonly [number, number][] = [[15360, 8640], [7680, 4320], [3840, 2160], [1920, 1080]];
-
-/** The largest of those sizes any of the given codec strings can be encoded at (short side), or 0. */
-async function largestEncode(codecs: readonly string[]): Promise<number> {
-  if (typeof VideoEncoder === 'undefined') return 0;
-  for (const [width, height] of SIZES) {
-    for (const codec of codecs) {
-      try {
-        // Bitrate scaled to the size; some encoders refuse a config whose bitrate is far too low or high.
-        const r = await VideoEncoder.isConfigSupported({ codec, width, height, bitrate: Math.round(width * height * 2.4), framerate: 30 });
-        if (r.supported === true) return height;
-      } catch {
-        /* try the next one */
-      }
-    }
-  }
-  return 0;
-}
-
-async function canEncodeAudio(codec: string): Promise<boolean> {
-  if (typeof AudioEncoder === 'undefined') return false;
+/**
+ * What the encoders support and the largest frame each can take. Measured in a worker, because the
+ * browser blocks the asking thread while it answers, and remembered for the next start.
+ */
+export async function detectEncoders(): Promise<EncoderSupport> {
+  const remembered = rememberedEncoders();
+  if (remembered) return remembered;
+  let support: EncoderSupport;
   try {
-    const r = await AudioEncoder.isConfigSupported({ codec, sampleRate: 48000, numberOfChannels: 2, bitrate: 128_000 });
-    return r.supported === true;
+    support = await new Promise<EncoderSupport>((resolve, reject) => {
+      const worker = new Worker(new URL('./encode-probe.worker.ts', import.meta.url), { type: 'module', name: 'cinevyx-probe' });
+      worker.onmessage = (e: MessageEvent<EncoderSupport>) => resolve(e.data);
+      worker.onerror = () => { worker.terminate(); reject(new Error('probe worker failed')); };
+    });
   } catch {
-    return false;
+    support = await probeEncoders();
   }
+  try {
+    globalThis.localStorage?.setItem(SUPPORT_KEY, JSON.stringify({ ua: navigator.userAgent, support }));
+  } catch {
+    /* private mode: measure again next time */
+  }
+  return support;
 }
 
 async function detectGpu(): Promise<{ webgpu: boolean; webgl2: boolean; gpuName: string | null; maxTexture: number }> {
@@ -74,21 +72,13 @@ async function detectGpu(): Promise<{ webgpu: boolean; webgl2: boolean; gpuName:
 }
 
 export async function detectCapabilities(platform: PlatformKind, nativeExport: boolean): Promise<Capabilities> {
-  const [maxAvc, maxHevc, maxVp9, maxAv1] = await Promise.all([
-    largestEncode(['avc1.64003E', 'avc1.640034', 'avc1.640028']),
-    largestEncode(['hvc1.1.6.H186.B0', 'hvc1.1.6.L183.B0', 'hvc1.1.6.L120.90']),
-    largestEncode(['vp09.00.62.08', 'vp09.00.40.08']),
-    largestEncode(['av01.0.20M.08', 'av01.0.16M.08', 'av01.0.08M.08']),
-  ]);
-  const [gpu, avc, hevc, vp9, av1, aac, opus] = await Promise.all([
-    detectGpu(),
-    canEncodeVideo('avc1.640028'),
-    canEncodeVideo('hvc1.1.6.L120.90'),
-    canEncodeVideo('vp09.00.40.08'),
-    canEncodeVideo('av01.0.08M.08'),
-    canEncodeAudio('mp4a.40.2'),
-    canEncodeAudio('opus'),
-  ]);
+  const gpu = await detectGpu();
+  // Until `detectEncoders` has answered (at once when remembered): assume the common case, H.264 and
+  // AAC at 1080p, so the first screen does not wait. The controller corrects it seconds later.
+  const encoders: EncoderSupport = rememberedEncoders() ?? {
+    encode: { avc: true, hevc: false, vp9: true, av1: false, aac: true, opus: true },
+    maxEncode: { avc: 1080, hevc: 0, vp9: 1080, av1: 0 },
+  };
   let opfs = false;
   try {
     await navigator.storage.getDirectory();
@@ -101,8 +91,7 @@ export async function detectCapabilities(platform: PlatformKind, nativeExport: b
     platform,
     ...gpu,
     webcodecs: typeof VideoDecoder !== 'undefined' && typeof VideoEncoder !== 'undefined',
-    encode: { avc, hevc, vp9, av1, aac, opus },
-    maxEncode: { avc: maxAvc, hevc: maxHevc, vp9: maxVp9, av1: maxAv1 },
+    ...encoders,
     opfs,
     fileSystemAccess: 'showSaveFilePicker' in globalThis,
     crossOriginIsolated: globalThis.crossOriginIsolated === true,

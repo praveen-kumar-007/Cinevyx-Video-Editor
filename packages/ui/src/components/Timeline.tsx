@@ -2,7 +2,7 @@ import {
   type Clip, type Command, clipKeyTimes, type Id, type Project, type Rational, type Track, ZERO, add, clipEnd, findClip, fromSeconds, lt, max, projectDuration,
   snap, snapPoints, snapToFrame, sub, toSeconds, withLinked,
 } from '@cinevyx/core';
-import { type PointerEvent as ReactPointerEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type PointerEvent as ReactPointerEvent, type RefObject, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { controller } from '../controller';
 import { type MessageKey, type T, useT } from '../i18n';
 import { type AssetUi, useProject, useStore } from '../store';
@@ -282,12 +282,36 @@ function TrackHeader({ track, t }: { track: Track; t: T }) {
   );
 }
 
+/**
+ * The playhead listens to the time by itself, so playback moves one small element
+ * and the rest of the timeline is not drawn again on every frame.
+ */
+function Playhead({ zoom, viewLeft, scroller }: { zoom: number; viewLeft: number; scroller: RefObject<HTMLDivElement | null> }) {
+  const time = useStore((s) => s.time);
+  const playing = useStore((s) => s.playing);
+  const x = toSeconds(time) * zoom;
+
+  // Keep the playhead in view during playback.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || !playing) return;
+    const visibleLeft = el.scrollLeft;
+    const visibleRight = el.scrollLeft + el.clientWidth - HEADER_W;
+    if (x < visibleLeft || x > visibleRight - 60) el.scrollLeft = Math.max(0, x - 60);
+  }, [x, playing, scroller]);
+
+  if (x < viewLeft - 1) return null;
+  return (
+    <div data-testid="playhead" className="cx-playhead" style={{ left: HEADER_W + x }}>
+      <span className="cx-playhead-cap" />
+    </div>
+  );
+}
+
 export function Timeline() {
   const t = useT();
   const project = useProject();
   const zoom = useStore((s) => s.zoom);
-  const time = useStore((s) => s.time);
-  const playing = useStore((s) => s.playing);
   const selection = useStore((s) => s.selection);
   const assetUi = useStore((s) => s.assetUi);
   const snapping = useStore((s) => s.snapping);
@@ -312,17 +336,6 @@ export function Timeline() {
     ro.observe(el);
     return () => ro.disconnect();
   }, [measure]);
-
-  const playheadX = toSeconds(time) * zoom;
-
-  // Keep the playhead in view during playback.
-  useEffect(() => {
-    const el = scroller.current;
-    if (!el || !playing) return;
-    const visibleLeft = el.scrollLeft;
-    const visibleRight = el.scrollLeft + el.clientWidth - HEADER_W;
-    if (playheadX < visibleLeft || playheadX > visibleRight - 60) el.scrollLeft = Math.max(0, playheadX - 60);
-  }, [playheadX, playing]);
 
   const setZoom = useCallback((next: number, anchorPx?: number) => {
     const el = scroller.current;
@@ -538,11 +551,7 @@ export function Timeline() {
             <span key={m.id} className="pointer-events-none absolute bottom-0 z-10 w-px opacity-60" style={{ left: HEADER_W + toSeconds(m.time) * zoom, top: RULER_H, background: m.color }} />
           ))}
           {snapLine && <span className="pointer-events-none absolute bottom-0 top-0 z-10 w-px bg-ok" style={{ left: HEADER_W + toSeconds(snapLine) * zoom }} />}
-          {playheadX >= view.left - 1 && (
-            <div data-testid="playhead" className="cx-playhead" style={{ left: HEADER_W + playheadX }}>
-              <span className="cx-playhead-cap" />
-            </div>
-          )}
+          <Playhead zoom={zoom} viewLeft={view.left} scroller={scroller} />
         </div>
       </div>
     </section>

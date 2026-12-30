@@ -70,6 +70,8 @@ export interface DbClient {
 export interface Platform {
   readonly kind: PlatformKind;
   detectCapabilities(): Promise<Capabilities>;
+  /** Slow part of detection: what the encoders support and at what sizes. Runs beside start-up. */
+  detectEncoders(): Promise<Pick<Capabilities, 'encode' | 'maxEncode'>>;
   /** Opens the system file picker. Returns an empty list if the user cancels. */
   pickMediaFiles(): Promise<File[]>;
   /** Where an export will be written. Returns null if the user cancels. */

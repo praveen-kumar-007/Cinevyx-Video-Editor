@@ -108,3 +108,10 @@ tool automatically; update the command list in `server.ts` when a command is add
   (the error page lacks the isolation headers). Fetch the worker URL with curl to see the real error.
 - A late position report from an old seek once moved the playhead back; seeks and playback are
   tagged (`seq`, `playId`) and stale reports dropped. Keep that when touching the worker protocol.
+- `VideoEncoder.isConfigSupported` blocks the thread that calls it (seconds on a slow device, worst at
+  4K and above). Encoder detection runs in a worker (`packages/platform/src/encode-probe.worker.ts`)
+  and is remembered; never call it from the interface thread.
+- Nothing that changes on every playback frame may be read by a large component. The playhead and
+  timecode are their own small components; the whole timeline once redrew 30 times a second.
+- The Android WebView never reports `crossOriginIsolated`, whatever headers it is sent. The app
+  draws under the status bar there, so `#root` is padded with `env(safe-area-inset-*)`.

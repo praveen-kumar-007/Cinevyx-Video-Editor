@@ -1,15 +1,20 @@
-import { projectDuration, toSeconds, toTimecode } from '@cinevyx/core';
+import { type Rational, projectDuration, toSeconds, toTimecode } from '@cinevyx/core';
 import { useEffect, useRef } from 'react';
 import { controller } from '../controller';
 import { useT } from '../i18n';
 import { useProject, useStore } from '../store';
 import { Icon, IconButton } from './Icon';
 
+/** Listens to the time by itself so the rest of the preview panel is not drawn again on every frame. */
+function Timecode({ rate }: { rate: Rational }) {
+  const time = useStore((s) => s.time);
+  return <>{toTimecode(time, rate)}</>;
+}
+
 export function Preview() {
   const t = useT();
   const host = useRef<HTMLDivElement>(null);
   const project = useProject();
-  const time = useStore((s) => s.time);
   const playing = useStore((s) => s.playing);
   const exporting = useStore((s) => s.exportState.phase === 'running');
 
@@ -39,7 +44,7 @@ export function Preview() {
       </div>
       <div className="flex items-center justify-center gap-1 border-t border-line px-3 py-1.5">
         <span data-testid="timecode" className="mr-auto w-24 whitespace-nowrap font-mono text-xs tabular-nums text-text sm:text-sm">
-          {toTimecode(time, project.frameRate)}
+          <Timecode rate={project.frameRate} />
         </span>
         <IconButton icon="prev" label={`${t('transport.prev')} (←)`} disabled={exporting || empty} onClick={() => controller.stepFrames(-1)} />
         <button

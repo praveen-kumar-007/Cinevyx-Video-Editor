@@ -87,6 +87,9 @@ class Controller {
 
   // ---------------------------------------------------------------- start-up
 
+  /** Settles when the encoders have been asked what they support (formats and sizes up to 16K). */
+  limits: Promise<void> = Promise.resolve();
+
   async start(): Promise<void> {
     if (this.started) return;
     this.started = true;
@@ -95,6 +98,16 @@ class Controller {
       const caps = await this.platform.detectCapabilities();
       const problems = findProblems(caps);
       this.set({ caps, problems });
+      // Asked in a worker beside start-up, so the first screen does not wait for the answer.
+      this.limits = this.platform.detectEncoders().then(
+        (support) => {
+          const now = this.state.caps;
+          if (!now) return;
+          const next = { ...now, ...support };
+          this.set({ caps: next, problems: findProblems(next) });
+        },
+        () => undefined,
+      );
       if (!problems.some((p) => p.blocking)) {
         const prefer = new URLSearchParams(location.search).get('gpu') as RendererBackend | null;
         this.engine = new EngineClient(

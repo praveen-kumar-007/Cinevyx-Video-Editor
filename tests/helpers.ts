@@ -25,6 +25,8 @@ export function app<R, A>(page: Page, fn: (cx: { controller: any; useStore: any 
 export async function boot(page: Page, query = ''): Promise<void> {
   await page.goto(`/${query}`);
   await expect(page.getByTestId('home')).toBeVisible({ timeout: 30_000 });
+  // Encoder support is measured beside start-up; tests wait for the real answer.
+  await page.evaluate(() => (window as unknown as { __cinevyx: { controller: { limits: Promise<void> } } }).__cinevyx.controller.limits);
 }
 
 export async function newProject(page: Page, name = 'Test project', shape: '16:9' | '9:16' | '1:1' | '4:5' = '16:9'): Promise<void> {

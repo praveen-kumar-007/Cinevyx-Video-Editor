@@ -22,6 +22,7 @@ async function shortProject(page: import('@playwright/test').Page, frames: numbe
 
 test('the device reports its real export limits and the dialog offers only those', async ({ page }) => {
   await shortProject(page, 3);
+  await app(page, ({ controller }) => controller.limits);
   const caps = await app(page, ({ useStore }) => ({ max: useStore.getState().caps.maxEncode, tex: useStore.getState().caps.maxTexture }));
   console.log('export limits:', JSON.stringify(caps));
   expect(caps.tex).toBeGreaterThanOrEqual(4096);

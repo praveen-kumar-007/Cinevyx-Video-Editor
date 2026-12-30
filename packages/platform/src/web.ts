@@ -1,4 +1,4 @@
-import { detectCapabilities } from './capabilities';
+import { detectCapabilities, detectEncoders } from './capabilities';
 import { openDbClient } from './db/client';
 import type { Capabilities, DbClient, ExportTarget, Platform, PlatformKind, ProbeResult } from './types';
 
@@ -9,6 +9,10 @@ export class WebPlatform implements Platform {
   readonly kind: PlatformKind = 'web';
   protected nativeExport = false;
   private db: Promise<DbClient> | null = null;
+
+  detectEncoders(): Promise<Pick<Capabilities, 'encode' | 'maxEncode'>> {
+    return detectEncoders();
+  }
 
   detectCapabilities(): Promise<Capabilities> {
     return detectCapabilities(this.kind, this.nativeExport);
