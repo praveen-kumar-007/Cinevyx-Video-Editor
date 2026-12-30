@@ -204,6 +204,31 @@ Not finished in Milestone 1 and carried forward:
 - Media deleted from a project stays in app storage until the project is deleted.
 - Android: everything is in the .apk but nothing has been run on a device.
 
+## 7c. Milestones 2 and 3 so far (2026-12-30)
+
+Done on Web (and present in the Windows and Android builds):
+
+- **Model**: project format 3 with migrations from 1 and 2. Clips carry a transform, an effect
+  stack and an incoming transition; every number can be keyframed with linear, hold or Bezier
+  easing, and keyframes follow the pictures through split and trim.
+- **Text**: titles on text tracks, nine bundled OFL families covering Devanagari and Latin,
+  outline, shadow, background box, alignment.
+- **Effects engine**: effects are written once in a strict WGSL subset ("CXSL") and compiled
+  automatically for WebGPU and WebGL2. The render graph runs each layer's effect chain at
+  working resolution, composites with transforms, and blends transitions between full-canvas
+  targets. 85 effects, 43 filters, 62 transitions, all original.
+- **Self-test**: one automated test compiles and renders all 190 on both back ends, compares
+  them, and checks that every transition starts on the outgoing clip and ends on the incoming.
+
+Still open in Milestone 2: speed and reverse, freeze frame, proxies, graph editor, on-canvas
+transform handles, text templates and animations, gradient and glow text, curved text, audio
+tools (EQ, compressor, limiter, loudness, ducking, beat detection, voice effects, recording),
+touch gestures on phones, grouping and compound clips.
+
+Still open in Milestone 3: curves, LUT import, scopes, colour match, colour wheels, per-hue
+HSL, stabilisation, temporal denoise, motion tracking, blend modes, adjustment and sticker
+tracks, multicam.
+
 ## 8. Testing
 
 - Vitest for core (time maths, commands, ripple/roll/slip/slide, migrations) and engine units.

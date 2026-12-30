@@ -1,10 +1,11 @@
 import { canRedo, canUndo } from '@cinevyx/core';
 import { type PointerEvent as ReactPointerEvent, useEffect, useState } from 'react';
 import { controller } from '../controller';
-import { translate, useT } from '../i18n';
-import { useProject, useStore } from '../store';
+import { type MessageKey, translate, useT } from '../i18n';
+import { type LeftTab, useProject, useStore } from '../store';
+import { FxPanel } from './FxPanel';
 import { ExportDialog } from './ExportDialog';
-import { Icon, IconButton } from './Icon';
+import { Icon, IconButton, type IconName } from './Icon';
 import { Inspector } from './Inspector';
 import { Logo } from './Logo';
 import { MediaPanel } from './MediaPanel';
@@ -17,7 +18,7 @@ interface Sizes {
   bottom: number;
 }
 
-const DEFAULT_SIZES: Sizes = { left: 280, right: 280, bottom: 300 };
+const DEFAULT_SIZES: Sizes = { left: 320, right: 290, bottom: 300 };
 
 function loadSizes(): Sizes {
   try {
@@ -96,6 +97,32 @@ function TopBar() {
   );
 }
 
+const LEFT_TABS: { id: LeftTab; icon: 'film' | 'wand' | 'palette' | 'swap'; label: 'tab.media' | 'tab.effects' | 'tab.filters' | 'tab.transitions' }[] = [
+  { id: 'media', icon: 'film', label: 'tab.media' },
+  { id: 'effects', icon: 'wand', label: 'tab.effects' },
+  { id: 'filters', icon: 'palette', label: 'tab.filters' },
+  { id: 'transitions', icon: 'swap', label: 'tab.transitions' },
+];
+
+/** Left panel on desktop: media library and the effect, filter and transition browsers. */
+function LeftPanel() {
+  const t = useT();
+  const tab = useStore((s) => s.leftTab);
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-surface">
+      <div className="flex shrink-0 border-b border-line" role="tablist">
+        {LEFT_TABS.map((x) => (
+          <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} data-testid={`left-${x.id}`} className={`cx-left-tab ${tab === x.id ? 'cx-left-tab-on' : ''}`} title={t(x.label)} onClick={() => useStore.setState({ leftTab: x.id })}>
+            <Icon name={x.icon} size={15} />
+            <span className="truncate">{t(x.label)}</span>
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">{tab === 'media' ? <MediaPanel /> : <FxPanel tab={tab} />}</div>
+    </div>
+  );
+}
+
 export function Editor() {
   const t = useT();
   const phone = useIsPhone();
@@ -124,14 +151,14 @@ export function Editor() {
               <div className="flex justify-end px-1 pt-1">
                 <IconButton icon="close" label={t('common.close')} onClick={() => useStore.setState({ phoneTab: null })} />
               </div>
-              <div className="min-h-0 flex-1">{phoneTab === 'media' ? <MediaPanel /> : <Inspector />}</div>
+              <div className="min-h-0 flex-1">{phoneTab === 'media' ? <MediaPanel /> : phoneTab === 'inspector' ? <Inspector /> : <FxPanel tab={phoneTab} />}</div>
             </div>
           )}
           <nav className="z-50 flex h-14 shrink-0 border-t border-line bg-surface">
-            {(['media', 'inspector'] as const).map((tab) => (
-              <button key={tab} type="button" data-testid={`tab-${tab}`} aria-pressed={phoneTab === tab} className={`cx-tab ${phoneTab === tab ? 'text-accent' : 'text-muted'}`} onClick={() => useStore.setState({ phoneTab: phoneTab === tab ? null : tab })}>
-                <Icon name={tab === 'media' ? 'film' : 'sliders'} size={20} />
-                {t(tab === 'media' ? 'phone.media' : 'phone.inspector')}
+            {([...LEFT_TABS.map((x) => ({ id: x.id as LeftTab | 'inspector', icon: x.icon as IconName, label: x.label as MessageKey })), { id: 'inspector' as const, icon: 'sliders' as IconName, label: 'phone.inspector' as MessageKey }]).map((x) => (
+              <button key={x.id} type="button" data-testid={`tab-${x.id}`} aria-pressed={phoneTab === x.id} className={`cx-tab ${phoneTab === x.id ? 'text-accent' : 'text-muted'}`} onClick={() => useStore.setState({ phoneTab: phoneTab === x.id ? null : x.id })}>
+                <Icon name={x.icon} size={20} />
+                <span className="max-w-full truncate px-0.5">{t(x.label)}</span>
               </button>
             ))}
           </nav>
@@ -139,7 +166,7 @@ export function Editor() {
       ) : (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1">
-            <div style={{ width: sizes.left }} className="shrink-0"><MediaPanel /></div>
+            <div style={{ width: sizes.left }} className="shrink-0"><LeftPanel /></div>
             <Splitter axis="x" onDrag={(d) => setSizes((s) => ({ ...s, left: clampSize(s.left + d, 200, 480) }))} onDone={save} />
             <div className="min-w-0 flex-1"><Preview /></div>
             <Splitter axis="x" onDrag={(d) => setSizes((s) => ({ ...s, right: clampSize(s.right - d, 220, 480) }))} onDone={save} />

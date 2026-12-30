@@ -266,6 +266,56 @@ describe('keyframes and text', () => {
   });
 });
 
+describe('effects and transitions', () => {
+  const fx = (id: string, type = 'blur') => ({ id, type, enabled: true, values: {}, colors: {} });
+
+  it('stacks, reorders, switches and removes effects', () => {
+    let { p } = fixture();
+    p = run(p, { type: 'addEffect', clipId: 'b', effect: fx('e1') });
+    p = run(p, { type: 'addEffect', clipId: 'b', effect: fx('e2', 'glow') });
+    p = run(p, { type: 'addEffect', clipId: 'b', effect: fx('e3', 'grain'), index: 0 });
+    const order = (q: Project) => findClip(q, 'b')!.clip.effects.map((e) => e.id).join(',');
+    expect(order(p)).toBe('e3,e1,e2');
+    p = run(p, { type: 'moveEffect', clipId: 'b', effectId: 'e3', toIndex: 2 });
+    expect(order(p)).toBe('e1,e2,e3');
+    p = run(p, { type: 'setEffect', clipId: 'b', effectId: 'e2', enabled: false, colors: { tint: '#ff0000' } });
+    expect(findClip(p, 'b')!.clip.effects[1]).toMatchObject({ enabled: false, colors: { tint: '#ff0000' } });
+    p = run(p, { type: 'removeEffect', clipId: 'b', effectId: 'e1' });
+    expect(order(p)).toBe('e2,e3');
+  });
+
+  it('effect settings animate and follow the clip through split and trim', () => {
+    let { p } = fixture();
+    p = run(p, { type: 'addEffect', clipId: 'b', effect: fx('e1') });
+    const amount = (q: Project, clipId: string, t: number) => {
+      const c = findClip(q, clipId)!.clip;
+      return evalAnim(c.effects[0]!.values['amount'] ?? { v: -1 }, sub(S(t), c.start));
+    };
+    p = run(p, { type: 'setEffectValue', clipId: 'b', effectId: 'e1', param: 'amount', value: 0.3, at: S(4) });
+    expect(amount(p, 'b', 7)).toBe(0.3);
+    p = run(p, { type: 'toggleEffectKey', clipId: 'b', effectId: 'e1', param: 'amount', at: S(4), fallback: 0.5 });
+    p = run(p, { type: 'setEffectValue', clipId: 'b', effectId: 'e1', param: 'amount', value: 0.9, at: S(8) });
+    expect(amount(p, 'b', 6)).toBeCloseTo(0.6, 10);
+    const split = run(p, { type: 'splitClips', clipIds: ['b'], at: S(6) });
+    const right = split.tracks[0]!.clips[2]!;
+    expect(amount(split, right.id, 7)).toBeCloseTo(0.75, 10);
+    expect(right.effects[0]!.id).not.toBe('e1');
+    // A setting never touched is keyed at the plug-in default handed in by the caller.
+    const q = run(p, { type: 'toggleEffectKey', clipId: 'b', effectId: 'e1', param: 'radius', at: S(5), fallback: 12 });
+    expect(findClip(q, 'b')!.clip.effects[0]!.values['radius']!.keys![0]!.v).toBe(12);
+  });
+
+  it('a transition belongs to the incoming clip and is not copied to the right half of a split', () => {
+    let { p } = fixture();
+    p = run(p, { type: 'setTransition', clipId: 'b', transition: { type: 'dissolve', duration: S(1) } });
+    expect(findClip(p, 'b')!.clip.transitionIn).toEqual({ type: 'dissolve', duration: S(1) });
+    const split = run(p, { type: 'splitClips', clipIds: ['b'], at: S(6) });
+    expect(split.tracks[0]!.clips.map((c) => c.transitionIn?.type ?? '-')).toEqual(['-', 'dissolve', '-', '-']);
+    expect(() => run(p, { type: 'setTransition', clipId: 'b', transition: { type: 'dissolve', duration: S(0) } })).toThrow(/length/);
+    expect(findClip(run(p, { type: 'setTransition', clipId: 'b', transition: null }), 'b')!.clip.transitionIn).toBeNull();
+  });
+});
+
 describe('history', () => {
   it('undoes and redoes, and a batch is one step', () => {
     const { p } = fixture();
@@ -312,7 +362,9 @@ describe('project file', () => {
       ],
     };
     const p = parseProject(JSON.stringify(v1));
-    expect(p.formatVersion).toBe(2);
+    expect(p.formatVersion).toBe(3);
+    expect(p.tracks[0]!.clips[0]!.effects).toEqual([]);
+    expect(p.tracks[0]!.clips[0]!.transitionIn).toBeNull();
     const [c1, c2] = [p.tracks[0]!.clips[0]!, p.tracks[1]!.clips[0]!];
     expect(c1.kind === 'media' && [c1.transform.opacity.v, c1.volume.v]).toEqual([0.5, 1]);
     expect(c2.kind === 'media' && [c2.transform.opacity.v, c2.volume.v]).toEqual([1, 1.5]);

@@ -1,6 +1,6 @@
 import { type Id, type Project, type Rational, ZERO, clamp, projectDuration, rat, toSeconds } from '@cinevyx/core';
 import { AudioPlayer } from './audio/player';
-import { EngineError, type EngineCall, type EngineReplies, type ExportResult, type ExportSettings, type FromWorker, type MediaInfo, type Snapshot, type ToWorker, type Waveform } from './protocol';
+import { EngineError, type EngineCall, type EngineReplies, type ExportResult, type ExportSettings, type FromWorker, type FxTestResult, type FxThumbnails, type MediaInfo, type Snapshot, type ToWorker, type Waveform } from './protocol';
 import type { RendererBackend } from './render/renderer';
 
 export interface EngineEvents {
@@ -165,6 +165,16 @@ export class EngineClient {
     } finally {
       this.exportProgress = null;
     }
+  }
+
+  /** Compiles and renders every effect once on the active back end (for automated tests). */
+  fxSelfTest(): Promise<FxTestResult[]> {
+    return this.call({ type: 'fxSelfTest' });
+  }
+
+  /** Previews of every effect on the frame at `t`. */
+  fxThumbnails(t: Rational): Promise<FxThumbnails> {
+    return this.call({ type: 'fxThumbnails', t });
   }
 
   cancelExport(): void {

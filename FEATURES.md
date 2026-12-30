@@ -2,7 +2,7 @@
 
 Status words: **done** (built and tested on that platform), **partial** (works with stated gaps,
 or built but not yet tested there), **none** (not started). M = planned milestone.
-Last updated: 2026-12-30 (Milestone 1 done on Web and Windows; Milestone 2 in progress; Android builds but is not device-tested).
+Last updated: 2026-12-30 (Milestone 1 done on Web and Windows; Milestones 2 and 3 in progress; Android builds but is not device-tested).
 
 Windows runs the same web build inside Electron. A Windows cell says "done" only when the packaged
 .exe passed its own test of that feature; otherwise it says "partial" even though the code is shared.
@@ -34,28 +34,28 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Reverse | 2 | none | none | none | |
 | Freeze frame | 2 | none | none | none | |
 | Smooth slow motion (frame interpolation) | 4 | none | none | none | |
-| Crop and transform | 2 | partial | partial | partial | Position, size, rotation done (sliders, no on-canvas handles yet). Crop not started |
-| Masks | 2 | none | none | none | |
+| Crop and transform | 2 | partial | partial | partial | Position, size, rotation done (sliders, no on-canvas handles yet). Crop done as an effect with soft edges |
+| Masks | 2 | partial | partial | partial | Oval, box, line, star and heart masks with feather, rotation and invert, as effects. No on-canvas handles or free-drawn masks yet |
 | Blend modes | 2 | none | none | none | |
 | Picture-in-picture | 2 | done | partial | partial | Layer a clip on a second track, then size and position it. Windows and Android: same build, not separately tested |
-| Chroma key | 3 | none | none | none | |
+| Chroma key | 3 | partial | partial | partial | Green-screen effect with tolerance, softness and colour-cast removal, tested by layering. No colour picker on the preview yet |
 | Canvas 9:16, 16:9, 1:1, 4:5, custom | 1 | done | partial | partial | Presets and custom size; media is fitted inside the canvas |
 | Proxies | 1 | none | none | none | Moved to Milestone 2 |
 | Autosave and crash recovery | 1 | done | done | partial | Every edit is in SQLite within a second; reopening restores project and media. A restore point is kept each time a project is opened. Android: in the .apk, not yet run on a device |
 | **B. Look** | | | | | |
-| 40+ transitions | 3 | none | none | none | Count tracked here as they land |
-| 60+ effects | 3 | none | none | none | |
-| 40+ filters | 3 | none | none | none | |
-| Colour wheels | 3 | none | none | none | |
+| 40+ transitions | 3 | done | partial | partial | 62 original transitions in 9 groups. Each is tested to start on the outgoing clip, end on the incoming one, and match between WebGPU and WebGL2. Windows and Android: same build, not separately tested there |
+| 60+ effects | 3 | done | partial | partial | 85 original effects in 12 groups (blur, detail, stylise, retro, glitch, distort, light, weather, colour, frame, keying, masks), stackable, every setting adjustable and keyframable. Windows and Android: same build, not separately tested there |
+| 40+ filters | 3 | done | partial | partial | 43 original looks in 5 groups; every value of a look stays adjustable. Windows and Android: same build, not separately tested there |
+| Colour wheels | 3 | partial | partial | partial | Shadow and highlight tint colours inside every filter; no wheel control or separate midtones yet |
 | Curves | 3 | none | none | none | |
-| HSL | 3 | none | none | none | |
+| HSL | 3 | partial | partial | partial | Hue shift, Keep one colour, saturation and vibrance. No per-hue HSL panel yet |
 | LUT import (.cube) | 3 | none | none | none | |
 | Scopes (waveform, vectorscope, histogram) | 3 | none | none | none | |
 | Colour match | 3 | none | none | none | |
 | Stabilisation | 3 | none | none | none | |
-| Denoise (video) | 3 | none | none | none | |
-| Sharpening | 3 | none | none | none | |
-| Motion blur | 3 | none | none | none | |
+| Denoise (video) | 3 | partial | partial | partial | Edge-preserving Smooth effect (single frame). No temporal denoise yet |
+| Sharpening | 3 | done | partial | partial | Sharpen and Clarity effects. Windows and Android: same build, not separately tested there |
+| Motion blur | 3 | partial | partial | partial | Directional, zoom and spin blur effects. Automatic motion blur from movement is not started |
 | Motion tracking for text and stickers | 3 | none | none | none | |
 | **C. Text and captions** | | | | | |
 | Text with stroke, shadow, glow, gradient | 2 | partial | partial | partial | Fill, outline, shadow, background box, alignment, 9 font families. Glow and gradient fill not started |
@@ -127,7 +127,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Templates with replaceable media | 6 | none | none | none | |
 | Brand kits | 6 | none | none | none | |
 | Portable .cinevyx file across platforms | 1 | partial | partial | partial | Save and open with media works on web (verified by an independent ZIP tool and a second browser profile). Not yet opened on Windows or Android |
-| Plug-in loading | 6 | none | none | none | |
+| Plug-in loading | 6 | partial | partial | partial | Effects, filters and transitions all register through one plug-in call (`registerFx`), built-ins included. Loading plug-in files from disk is not started |
 | **Design** | | | | | |
 | Desktop layout with resizable panels | 1 | done | done | n/a | Panel sizes are remembered |
 | Keyboard shortcuts | 1 | done | partial | n/a | Space, arrows, S, Del, Shift+Del, Ctrl+Z, Ctrl+Shift+Z, M, N, Home, End, Ctrl+E, Ctrl+I |

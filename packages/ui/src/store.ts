@@ -32,6 +32,8 @@ export interface AssetUi {
   status: 'ready' | 'copying' | 'offline';
 }
 
+export type LeftTab = 'media' | 'effects' | 'filters' | 'transitions';
+
 export interface ProjectSummary {
   id: Id;
   name: string;
@@ -68,7 +70,11 @@ export interface AppState {
   exportState: ExportState;
   notice: Notice | null;
   /** Which panel the phone layout shows under the timeline. */
-  phoneTab: 'media' | 'inspector' | null;
+  phoneTab: LeftTab | 'inspector' | null;
+  /** Tab shown in the left panel on desktop. */
+  leftTab: LeftTab;
+  /** Previews for the effects browser; null until first made. */
+  fxThumbs: { url: string; index: Record<string, number>; tileW: number; tileH: number; cols: number } | null;
 }
 
 function initialLang(): Lang {
@@ -106,6 +112,8 @@ export const useStore = create<AppState>(() => ({
   exportState: { phase: 'idle' },
   notice: null,
   phoneTab: null,
+  leftTab: 'media',
+  fxThumbs: null,
 }));
 
 /** The project to show: the live drag preview if there is one, otherwise the committed state. */

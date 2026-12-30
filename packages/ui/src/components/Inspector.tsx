@@ -1,5 +1,5 @@
-import { type AnimProp, type Clip, type Command, type Rational, type TextClip, type TextProps, clamp, clipEnd, evalAnim, findClip, hasKeys, keyAt, rat, sub, toSeconds, toTimecode } from '@cinevyx/core';
-import { FONT_FAMILIES } from '@cinevyx/engine';
+import { type AnimProp, type Clip, type Command, type EffectInstance, type Rational, type TextClip, type TextProps, clamp, clipEnd, div, evalAnim, findClip, hasKeys, keyAt, rat, sub, toSeconds, toTimecode } from '@cinevyx/core';
+import { FONT_FAMILIES, type ParamDef } from '@cinevyx/engine';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { controller } from '../controller';
 import { type MessageKey, useT } from '../i18n';
@@ -24,9 +24,9 @@ const RATES: { label: string; value: Rational }[] = [
   { label: '60', value: rat(60) },
 ];
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, children, grow }: { label: string; children: ReactNode; grow?: boolean }) {
   return (
-    <label className="flex flex-col gap-1 text-[11px] font-medium text-muted">
+    <label className={`flex flex-col gap-1 text-[11px] font-medium text-muted ${grow ? 'min-w-0 flex-1' : ''}`}>
       {label}
       {children}
     </label>
@@ -144,7 +144,7 @@ function PropSlider(props: { clip: Clip; prop: AnimProp; label: string; min: num
   };
   return (
     <div className="flex items-end gap-1">
-      <Field label={`${props.label} · ${props.show(value)}`}>
+      <Field grow label={`${props.label} · ${props.show(value)}`}>
         <input
           type="range"
           className="cx-range"
@@ -232,6 +232,148 @@ function TextSettings({ clip }: { clip: TextClip }) {
   );
 }
 
+/** One number setting of an effect, with a keyframe toggle. */
+function FxSlider({ clip, fx, param }: { clip: Clip; fx: EffectInstance; param: ParamDef }) {
+  const t = useT();
+  const lang = useStore((s) => s.lang);
+  const time = useStore((s) => s.time);
+  const last = useRef<Command | null>(null);
+  const anim = fx.values[param.id] ?? { v: Number(param.default) };
+  const rel = sub(clamp(time, clip.start, clipEnd(clip)), clip.start);
+  const value = evalAnim(anim, rel);
+  const commit = () => {
+    if (last.current) controller.commitDraft(last.current, 'history.effect-change');
+    last.current = null;
+  };
+  const step = param.step ?? 0.01;
+  const shown = step >= 1 ? String(Math.round(value)) : value.toFixed(step < 0.01 ? 3 : 2);
+  return (
+    <div className="flex items-end gap-1">
+      <Field grow label={`${param.label[lang]} · ${shown}`}>
+        <input
+          type="range"
+          className="cx-range"
+          data-testid={`fx-param-${param.id}`}
+          min={param.min ?? 0}
+          max={param.max ?? 1}
+          step={step}
+          value={value}
+          onChange={(e) => {
+            last.current = { type: 'setEffectValue', clipId: clip.id, effectId: fx.id, param: param.id, value: Number(e.target.value), at: controller.propTime(clip.id) };
+            controller.setDraft(last.current);
+          }}
+          onPointerUp={commit}
+          onKeyUp={commit}
+          onBlur={commit}
+        />
+      </Field>
+      <IconButton
+        icon={keyAt(anim, rel) ? 'key' : 'keyOff'}
+        size={14}
+        label={t('insp.key')}
+        active={hasKeys(anim)}
+        onClick={() => controller.edit({ type: 'toggleEffectKey', clipId: clip.id, effectId: fx.id, param: param.id, at: controller.propTime(clip.id), fallback: Number(param.default) }, 'history.keyframe')}
+      />
+    </div>
+  );
+}
+
+/** The clip's effects in order, each with its settings, and its incoming transition. */
+function FxStack({ clip }: { clip: Clip }) {
+  const t = useT();
+  const lang = useStore((s) => s.lang);
+  const project = useProject()!;
+  const lastColor = useRef<Command | null>(null);
+  const commitColor = () => {
+    if (lastColor.current) controller.commitDraft(lastColor.current, 'history.effect-change');
+    lastColor.current = null;
+  };
+  const tr = clip.transitionIn;
+  const trDef = tr ? controller.fxDef(tr.type) : undefined;
+  const fps = project.frameRate.n / project.frameRate.d;
+  if (clip.effects.length === 0 && !tr) return null;
+  return (
+    <div className="flex flex-col gap-2" data-testid="fx-stack">
+      {tr && (
+        <div className="rounded-lg border border-line bg-surface-2 p-2" data-testid="transition-settings">
+          <div className="flex items-center gap-1">
+            <span className="min-w-0 flex-1 truncate text-xs font-medium">{t('fx.transition')}: {trDef?.name[lang] ?? tr.type}</span>
+            <IconButton icon="trash" size={14} label={t('fx.remove')} onClick={() => controller.edit({ type: 'setTransition', clipId: clip.id, transition: null }, 'history.effect-remove')} />
+          </div>
+          <Field label={`${t('fx.length')} · ${toSeconds(tr.duration).toFixed(2)} s`}>
+            <input
+              type="range"
+              className="cx-range"
+              data-testid="transition-length"
+              min={2}
+              max={Math.round(fps * 3)}
+              step={1}
+              value={Math.round(toSeconds(tr.duration) * fps)}
+              onChange={(e) => controller.edit({ type: 'setTransition', clipId: clip.id, transition: { type: tr.type, duration: div(rat(Number(e.target.value)), project.frameRate) } }, 'history.effect-change')}
+            />
+          </Field>
+        </div>
+      )}
+      {clip.effects.length > 0 && <h3 className="cx-panel-title">{t('fx.stack')}</h3>}
+      {clip.effects.map((fx, i) => {
+        const def = controller.fxDef(fx.type);
+        return (
+          <details key={fx.id} open={i === clip.effects.length - 1} className="rounded-lg border border-line bg-surface-2" data-testid="fx-item">
+            <summary className="flex cursor-pointer select-none items-center gap-0.5 px-2 py-1">
+              <input
+                type="checkbox"
+                className="mr-1 h-4 w-4 accent-accent"
+                aria-label={t('fx.on')}
+                title={t('fx.on')}
+                checked={fx.enabled}
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => controller.edit({ type: 'setEffect', clipId: clip.id, effectId: fx.id, enabled: e.target.checked }, 'history.effect-change')}
+              />
+              <span className={`min-w-0 flex-1 truncate text-xs font-medium ${fx.enabled ? '' : 'text-muted line-through'}`}>{def?.name[lang] ?? t('fx.missing')}</span>
+              <IconButton icon="up" size={14} label={t('fx.up')} disabled={i === 0} onClick={() => controller.edit({ type: 'moveEffect', clipId: clip.id, effectId: fx.id, toIndex: i - 1 }, 'history.effect-change')} />
+              <IconButton icon="down" size={14} label={t('fx.down')} disabled={i === clip.effects.length - 1} onClick={() => controller.edit({ type: 'moveEffect', clipId: clip.id, effectId: fx.id, toIndex: i + 1 }, 'history.effect-change')} />
+              <IconButton icon="trash" size={14} testId="fx-remove" label={t('fx.remove')} onClick={() => controller.edit({ type: 'removeEffect', clipId: clip.id, effectId: fx.id }, 'history.effect-remove')} />
+            </summary>
+            {def && def.params.length > 0 && (
+              <div className="flex flex-col gap-2 border-t border-line p-2">
+                {def.params.map((p) =>
+                  p.type === 'float' ? (
+                    <FxSlider key={p.id} clip={clip} fx={fx} param={p} />
+                  ) : p.type === 'bool' ? (
+                    <label key={p.id} className="flex items-center gap-2 text-xs text-text">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-accent"
+                        checked={(fx.values[p.id]?.v ?? Number(p.default)) > 0.5}
+                        onChange={(e) => controller.edit({ type: 'setEffectValue', clipId: clip.id, effectId: fx.id, param: p.id, value: e.target.checked ? 1 : 0, at: clip.start }, 'history.effect-change')}
+                      />
+                      {p.label[lang]}
+                    </label>
+                  ) : (
+                    <label key={p.id} className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted">
+                      {p.label[lang]}
+                      <input
+                        type="color"
+                        className="cx-color"
+                        value={fx.colors[p.id] ?? String(p.default)}
+                        onChange={(e) => {
+                          lastColor.current = { type: 'setEffect', clipId: clip.id, effectId: fx.id, colors: { [p.id]: e.target.value } };
+                          controller.setDraft(lastColor.current);
+                        }}
+                        onBlur={commitColor}
+                      />
+                    </label>
+                  ),
+                )}
+              </div>
+            )}
+          </details>
+        );
+      })}
+    </div>
+  );
+}
+
 function ClipSettings() {
   const t = useT();
   const project = useProject()!;
@@ -256,6 +398,7 @@ function ClipSettings() {
         </div>
       </div>
       {visual?.clip.kind === 'text' && <TextSettings clip={visual.clip} />}
+      {visual && <FxStack clip={visual.clip} />}
       {visual && (
         <div className="flex flex-col gap-2">
           <h3 className="cx-panel-title">{t('insp.transform')}</h3>

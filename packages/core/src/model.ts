@@ -1,7 +1,7 @@
 import type { Rational } from './time';
 
 /** Bump when the saved shape changes, and add a migration in project-io.ts. */
-export const FORMAT_VERSION = 2;
+export const FORMAT_VERSION = 3;
 
 export type Id = string;
 export type TrackKind = 'video' | 'audio' | 'text';
@@ -48,6 +48,23 @@ export interface Transform {
 
 export type AnimProp = keyof Transform | 'volume';
 
+/** One effect or filter applied to a clip. `type` names a plug-in in the engine's registry. */
+export interface EffectInstance {
+  id: Id;
+  type: string;
+  enabled: boolean;
+  /** Number settings, each animatable. Missing ones use the plug-in's default. */
+  values: Record<string, Anim>;
+  /** Colour settings as #rrggbb. */
+  colors: Record<string, string>;
+}
+
+/** How a clip arrives from the clip before it on the same track. Centred on the cut. */
+export interface TransitionIn {
+  type: string;
+  duration: Rational;
+}
+
 export interface TextProps {
   content: string;
   font: string;
@@ -77,6 +94,9 @@ interface ClipBase {
   /** Clips that came from the same source placement (picture and its sound) share a link id. */
   linkId: Id | null;
   transform: Transform;
+  /** Applied in order, first to last. */
+  effects: EffectInstance[];
+  transitionIn: TransitionIn | null;
 }
 
 export interface MediaClip extends ClipBase {
@@ -152,9 +172,9 @@ export const defaultText = (content: string): TextProps => ({
 });
 
 export function makeMediaClip(init: { id: Id; assetId: Id; start: Rational; duration: Rational; sourceIn: Rational; linkId?: Id | null }): MediaClip {
-  return { kind: 'media', id: init.id, assetId: init.assetId, start: init.start, duration: init.duration, sourceIn: init.sourceIn, linkId: init.linkId ?? null, transform: defaultTransform(), volume: { v: 1 } };
+  return { kind: 'media', id: init.id, assetId: init.assetId, start: init.start, duration: init.duration, sourceIn: init.sourceIn, linkId: init.linkId ?? null, transform: defaultTransform(), effects: [], transitionIn: null, volume: { v: 1 } };
 }
 
 export function makeTextClip(init: { id: Id; start: Rational; duration: Rational; content: string }): TextClip {
-  return { kind: 'text', id: init.id, start: init.start, duration: init.duration, linkId: null, transform: defaultTransform(), text: defaultText(init.content) };
+  return { kind: 'text', id: init.id, start: init.start, duration: init.duration, linkId: null, transform: defaultTransform(), effects: [], transitionIn: null, text: defaultText(init.content) };
 }

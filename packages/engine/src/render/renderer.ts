@@ -1,7 +1,10 @@
-import { WebGL2Renderer } from './webgl2';
-import { WebGPURenderer, getGpuDevice } from './webgpu';
+import { type FxDef, UNIFORM_FLOATS } from '../fx/lang';
+import { INTERNAL_LAYER } from '../fx/registry';
+import type { GpuBackend, RendererBackend, Tex } from './backend';
+import { WebGL2Backend } from './webgl2';
+import { WebGPUBackend, getGpuDevice } from './webgpu';
 
-export type RendererBackend = 'webgpu' | 'webgl2';
+export type { RendererBackend } from './backend';
 export type Rotation = 0 | 90 | 180 | 270;
 
 /** Where a layer sits on the canvas, in units that do not depend on the render resolution. */
@@ -16,6 +19,12 @@ export interface Placement {
   rotation: number;
 }
 
+/** One effect to run, with its settings already evaluated for this frame. */
+export interface FxPass {
+  def: FxDef;
+  params: Float32Array;
+}
+
 export interface LayerDraw {
   source: VideoFrame | ImageBitmap | OffscreenCanvas;
   /** Size of the source as stored (before rotation). */
@@ -25,21 +34,24 @@ export interface LayerDraw {
   rotation: Rotation;
   place: Placement;
   opacity: number;
+  effects: FxPass[];
 }
+
+/** Two layers of one track blended by a transition shader. Either side may be missing (transparent). */
+export interface TransitionDraw {
+  transition: FxPass;
+  /** 0 at the start of the transition, 1 at the end. */
+  progress: number;
+  a: LayerDraw | null;
+  b: LayerDraw | null;
+}
+
+export type DrawItem = LayerDraw | TransitionDraw;
 
 /** Placement that fits a picture of the given displayed size inside the canvas, then applies the clip's transform. */
 export function fitPlacement(displayW: number, displayH: number, canvasW: number, canvasH: number, tr: { x: number; y: number; scale: number; rotation: number }): Placement {
   const s = Math.min(canvasW / displayW, canvasH / displayH) * tr.scale;
   return { cx: 0.5 + tr.x, cy: 0.5 + tr.y, w: (displayW * s) / canvasW, h: (displayH * s) / canvasH, rotation: tr.rotation };
-}
-
-export interface Renderer {
-  readonly backend: RendererBackend;
-  readonly canvas: OffscreenCanvas;
-  resize(width: number, height: number): void;
-  /** Clears to black and draws the layers bottom to top. */
-  render(layers: readonly LayerDraw[]): void;
-  dispose(): void;
 }
 
 const UVM: Record<Rotation, [number, number, number, number]> = {
@@ -49,16 +61,123 @@ const UVM: Record<Rotation, [number, number, number, number]> = {
   270: [0, -1, 1, 0],
 };
 
-/** The twelve floats the layer shader needs: matrix, translation + opacity, UV rotation. */
-export function layerUniforms(layer: LayerDraw, canvasW: number, canvasH: number): Float32Array {
-  const { cx, cy, w, h, rotation } = layer.place;
-  const rad = (rotation * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const aspect = canvasW / canvasH;
-  // Unit quad -> rotated rectangle in pixels (y down) -> clip space (y up).
-  const m = [w * cos, -w * sin * aspect, (h * sin) / aspect, h * cos];
-  return new Float32Array([...m, (cx - 0.5) * 2, -(cy - 0.5) * 2, layer.opacity, 0, ...UVM[layer.rotation]]);
+const FULL: Placement = { cx: 0.5, cy: 0.5, w: 1, h: 1, rotation: 0 };
+
+/**
+ * The render graph. Preview and export both draw through this class, on whichever back end the
+ * device has, so the picture is the same everywhere.
+ *
+ * Per frame: each layer's source is uploaded, run through its effect chain at working
+ * resolution, and laid onto an accumulation target with its transform; transitions render
+ * their two sides to full-canvas targets and blend them; the result is copied to the canvas.
+ */
+export class Renderer {
+  private readonly u = new Float32Array(UNIFORM_FLOATS);
+  private slot = 0;
+
+  constructor(private readonly gpu: GpuBackend) {}
+
+  get backend(): RendererBackend {
+    return this.gpu.kind;
+  }
+
+  get canvas(): OffscreenCanvas {
+    return this.gpu.canvas;
+  }
+
+  resize(width: number, height: number): void {
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+  }
+
+  /** Compile check for one effect on this back end: null if fine, otherwise the compiler's message. */
+  check(def: FxDef): Promise<string | null> {
+    return this.gpu.check(def);
+  }
+
+  private uniforms(place: Placement, opacity: number, rotation: Rotation, resW: number, resH: number, time: number, progress: number, params: Float32Array | null): Float32Array {
+    const u = this.u;
+    const rad = (place.rotation * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const aspect = this.canvas.width / this.canvas.height;
+    // Unit quad -> rotated rectangle in pixels (y down) -> clip space (y up).
+    u[0] = place.w * cos;
+    u[1] = -place.w * sin * aspect;
+    u[2] = (place.h * sin) / aspect;
+    u[3] = place.h * cos;
+    u[4] = (place.cx - 0.5) * 2;
+    u[5] = -(place.cy - 0.5) * 2;
+    u[6] = opacity;
+    u[7] = 1;
+    u.set(UVM[rotation], 8);
+    u[12] = resW;
+    u[13] = resH;
+    u[14] = time;
+    u[15] = progress;
+    if (params) u.set(params, 16);
+    else u.fill(0, 16);
+    return u;
+  }
+
+  /** Uploads a layer and runs its effects. Returns the texture to composite and the rotation still to apply. */
+  private process(layer: LayerDraw, time: number): { tex: Tex; rotation: Rotation } {
+    const slot = this.slot++;
+    let tex = this.gpu.upload(slot, layer.source, layer.width, layer.height);
+    if (layer.effects.length === 0) return { tex, rotation: layer.rotation };
+    const sideways = layer.rotation === 90 || layer.rotation === 270;
+    const dw = sideways ? layer.height : layer.width;
+    const dh = sideways ? layer.width : layer.height;
+    // Work at the size the layer is shown at, never above the source's own resolution.
+    const k = Math.min(1, Math.max((layer.place.w * this.canvas.width) / dw, (layer.place.h * this.canvas.height) / dh));
+    const ww = Math.max(16, Math.round(dw * k));
+    const wh = Math.max(16, Math.round(dh * k));
+    let rotation = layer.rotation;
+    layer.effects.forEach((pass, i) => {
+      const dst = this.gpu.target(`fx${slot}-${i % 2}`, ww, wh);
+      // The first pass also turns a sideways source upright.
+      this.gpu.draw(pass.def, tex, null, this.uniforms(FULL, 1, rotation, ww, wh, time, 0, pass.params), dst, false);
+      tex = dst;
+      rotation = 0;
+    });
+    return { tex, rotation };
+  }
+
+  private drawLayer(layer: LayerDraw, dest: Tex, time: number): void {
+    const { tex, rotation } = this.process(layer, time);
+    this.gpu.draw(INTERNAL_LAYER, tex, null, this.uniforms(layer.place, layer.opacity, rotation, dest.w, dest.h, time, 0, null), dest, true);
+  }
+
+  /** Clears to black and draws the items bottom to top. `time` is the timeline time in seconds (for animated effects). */
+  render(items: readonly DrawItem[], time = 0): void {
+    const { gpu } = this;
+    const cw = this.canvas.width;
+    const ch = this.canvas.height;
+    this.slot = 0;
+    gpu.beginFrame();
+    const acc = gpu.target('acc', cw, ch);
+    gpu.clear(acc);
+    for (const item of items) {
+      if ('transition' in item) {
+        const ta = gpu.target('tr-a', cw, ch);
+        const tb = gpu.target('tr-b', cw, ch);
+        gpu.clear(ta);
+        gpu.clear(tb);
+        if (item.a) this.drawLayer(item.a, ta, time);
+        if (item.b) this.drawLayer(item.b, tb, time);
+        gpu.draw(item.transition.def, ta, tb, this.uniforms(FULL, 1, 0, cw, ch, time, item.progress, item.transition.params), acc, true);
+      } else {
+        this.drawLayer(item, acc, time);
+      }
+    }
+    gpu.clear(null);
+    gpu.draw(INTERNAL_LAYER, acc, null, this.uniforms(FULL, 1, 0, cw, ch, time, 0, null), null, false);
+    gpu.endFrame();
+  }
+
+  dispose(): void {
+    this.gpu.dispose();
+  }
 }
 
 /**
@@ -70,11 +189,11 @@ export async function createRenderer(canvas: OffscreenCanvas, prefer?: RendererB
     const device = await getGpuDevice();
     if (device) {
       try {
-        return new WebGPURenderer(canvas, device);
+        return new Renderer(new WebGPUBackend(canvas, device));
       } catch (err) {
         console.warn('[render] WebGPU setup failed, falling back to WebGL2:', err);
       }
     }
   }
-  return new WebGL2Renderer(canvas);
+  return new Renderer(new WebGL2Backend(canvas));
 }

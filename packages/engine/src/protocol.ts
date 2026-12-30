@@ -61,7 +61,9 @@ export type EngineCall =
   | { type: 'snapshot'; t: Rational; maxWidth: number }
   | { type: 'thumbnails'; assetId: Id; times: number[]; height: number }
   | { type: 'waveform'; assetId: Id; bucketsPerSecond: number }
-  | { type: 'export'; settings: ExportSettings; handle: FileSystemFileHandle };
+  | { type: 'export'; settings: ExportSettings; handle: FileSystemFileHandle }
+  | { type: 'fxSelfTest' }
+  | { type: 'fxThumbnails'; t: Rational };
 
 export interface EngineReplies {
   init: { backend: RendererBackend };
@@ -71,6 +73,37 @@ export interface EngineReplies {
   thumbnails: ImageBitmap[];
   waveform: Waveform;
   export: ExportResult;
+  fxSelfTest: FxTestResult[];
+  fxThumbnails: FxThumbnails;
+}
+
+/** Small previews of every effect applied to the current frame, packed into one picture. */
+export interface FxThumbnails {
+  sprite: Blob;
+  /** Effect ids in tile order, left to right then top to bottom. */
+  ids: string[];
+  tileW: number;
+  tileH: number;
+  cols: number;
+}
+
+/** Result of compiling and rendering one effect on the active back end (used by the automated tests). */
+export interface FxTestResult {
+  id: string;
+  kind: 'effect' | 'filter' | 'transition';
+  /** Compiler message, or null when the shader compiled. */
+  error: string | null;
+  /** Mean colour of each cell of an 8 x 6 grid over the rendered frame (R, G, B per cell). */
+  cells: number[];
+  /** Mean per-pixel difference from the untouched picture (largest over a few moments in time). */
+  change: number;
+  /** Largest single-pixel difference from the untouched picture, for effects that touch only a few pixels. */
+  peak: number;
+  /** Transitions: mean per-pixel difference from the incoming picture at 40%. */
+  changeB?: number;
+  /** For transitions: the same grid at progress 0 and 1, which must equal the outgoing and incoming pictures. */
+  start?: number[];
+  end?: number[];
 }
 
 /** One-way commands. */

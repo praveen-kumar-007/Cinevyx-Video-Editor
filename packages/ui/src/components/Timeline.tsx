@@ -100,7 +100,8 @@ const ClipView = memo(function ClipView({ clip, trackKind, name, ui, zoom, view,
       onPointerDown={(e) => onPointerDown(e, clip, 'move')}
     >
       {drawW > 0 && <canvas ref={canvas} className="pointer-events-none absolute top-0 h-full" style={{ left: from, width: drawW }} />}
-      {width > 36 && <span className="cx-clip-label">{name}</span>}
+      {clip.transitionIn && <span data-testid="transition-mark" className="cx-transition-mark" style={{ width: Math.max(10, (toSeconds(clip.transitionIn.duration) * zoom) / 2) }} />}
+      {width > 36 && <span className="cx-clip-label">{clip.effects.length > 0 ? `✦ ${name}` : name}</span>}
       {selected && keyTimes(clip).map((sec) => (sec >= 0 && sec * zoom <= width ? <span key={sec} data-testid="key-dot" className="cx-key-dot" style={{ left: sec * zoom }} /> : null))}
       {!locked && width > 14 && (
         <>
@@ -117,7 +118,7 @@ type DragMode = 'move' | 'trim-start' | 'trim-end';
 /** Clip-relative times (seconds) of every keyframe on a clip, without duplicates. */
 function keyTimes(clip: Clip): number[] {
   const tr = clip.transform;
-  const anims: Anim[] = [tr.x, tr.y, tr.scale, tr.rotation, tr.opacity, ...(clip.kind === 'media' ? [clip.volume] : [])];
+  const anims: Anim[] = [tr.x, tr.y, tr.scale, tr.rotation, tr.opacity, ...(clip.kind === 'media' ? [clip.volume] : []), ...clip.effects.flatMap((e) => Object.values(e.values))];
   return [...new Set(anims.flatMap((a) => (a.keys ?? []).map((k) => toSeconds(k.t))))];
 }
 

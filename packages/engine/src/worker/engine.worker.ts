@@ -1,9 +1,11 @@
 /// <reference lib="webworker" />
 import { type Id, type Project, type Rational, ZERO, frameAt, frameTime, fromSeconds, projectDuration, toSeconds } from '@cinevyx/core';
 import { type ExportJob, runExport } from '../media/export';
+import { registerBuiltinFx } from '../fx/builtin';
+import { listFx, packParams } from '../fx/registry';
 import { MediaReader } from '../media/reader';
-import { EngineError, type EngineCall, type EngineReplies, type FromWorker, MIX_RATE, type Snapshot, type ToWorker, type Waveform } from '../protocol';
-import { type Renderer, type RendererBackend, createRenderer } from '../render/renderer';
+import { EngineError, type EngineCall, type EngineReplies, type FromWorker, type FxTestResult, type FxThumbnails, MIX_RATE, type Snapshot, type ToWorker, type Waveform } from '../protocol';
+import { type DrawItem, type LayerDraw, type Renderer, type RendererBackend, createRenderer } from '../render/renderer';
 import { Compositor } from './composition';
 import { Mixer } from './mixer';
 
@@ -15,6 +17,8 @@ const reportError = (err: unknown) => post({ type: 'error', message: err instanc
 
 /** Longest side of the preview canvas backing store. */
 const PREVIEW_MAX = 1280;
+
+registerBuiltinFx();
 
 const assets = new Map<Id, MediaReader>();
 const compositor = new Compositor(assets);
@@ -61,7 +65,7 @@ async function runSeeks(): Promise<void> {
       try {
         // Skip drawing if a newer seek arrived while this one was decoding.
         if (pendingSeek === null && preview) {
-          preview.render(frame.layers);
+          preview.render(frame.items, toSeconds(t));
           position = t;
           if (seq !== null) post({ type: 'time', timeUs: Math.round(toSeconds(t) * 1e6), seq });
         }
@@ -95,7 +99,7 @@ async function videoLoop(token: number): Promise<void> {
     const frame = await compositor.frameAt(t, true, preview.canvas.height);
     try {
       if (token !== playToken || !preview) return;
-      preview.render(frame.layers);
+      preview.render(frame.items, toSeconds(t));
       position = t;
       post({ type: 'time', timeUs: Math.round(toSeconds(t) * 1e6), playId: token });
     } finally {
@@ -137,7 +141,7 @@ async function snapshot(t: Rational, maxWidth: number): Promise<Snapshot> {
   renderer.resize(w, h);
   const frame = await compositor.frameAt(t, false, h);
   try {
-    renderer.render(frame.layers);
+    renderer.render(frame.items, toSeconds(t));
     // Read back in the same task, before the canvas is presented and cleared.
     const c2d = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
     c2d.drawImage(renderer.canvas, 0, 0);
@@ -198,6 +202,168 @@ async function waveform(assetId: Id, bucketsPerSecond: number): Promise<Waveform
   return { peaks, bucketsPerSecond };
 }
 
+/** A busy, colourful test picture: gradients, hard edges, saturated and neutral areas, bright spots. */
+function testPicture(variant: number): OffscreenCanvas {
+  const w = 160;
+  const h = 96;
+  const canvas = new OffscreenCanvas(w, h);
+  const c = canvas.getContext('2d')!;
+  const g = c.createLinearGradient(0, 0, w, h);
+  const hue = variant * 150;
+  g.addColorStop(0, `hsl(${hue + 10}, 80%, 45%)`);
+  g.addColorStop(0.5, `hsl(${hue + 130}, 70%, 55%)`);
+  g.addColorStop(1, `hsl(${hue + 250}, 75%, 35%)`);
+  c.fillStyle = g;
+  c.fillRect(0, 0, w, h);
+  c.fillStyle = variant ? '#f8f8f0' : '#101014';
+  c.fillRect(12, 10, 44, 30);
+  c.fillStyle = '#00d000';
+  c.fillRect(100, 8, 40, 26);
+  c.fillStyle = variant ? '#202028' : '#ffffff';
+  c.beginPath();
+  c.arc(w * 0.62, h * 0.66, 20, 0, Math.PI * 2);
+  c.fill();
+  c.fillStyle = '#e02020';
+  c.fillRect(20, 60, 50, 22);
+  // A patch of fine texture, so smoothing and sharpening have detail to work on.
+  let seed = 12345 + variant;
+  for (let y = 44; y < 60; y++) {
+    for (let x = 84; x < 150; x++) {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      const v = 90 + (seed % 120);
+      c.fillStyle = `rgb(${v}, ${v - 20}, ${v - 40})`;
+      c.fillRect(x, y, 1, 1);
+    }
+  }
+  c.strokeStyle = '#ffe14a';
+  c.lineWidth = 4;
+  c.beginPath();
+  c.moveTo(0, h);
+  c.lineTo(w, 0);
+  c.stroke();
+  return canvas;
+}
+
+/** Compiles and renders every registered effect once. Lets tests compare back ends and catch broken shaders. */
+async function fxSelfTest(): Promise<FxTestResult[]> {
+  const renderer = await auxRenderer();
+  const w = 160;
+  const h = 96;
+  renderer.resize(w, h);
+  const pics = [testPicture(0), testPicture(1)];
+  const layer = (i: number): LayerDraw => ({ source: pics[i]!, width: w, height: h, rotation: 0, opacity: 1, effects: [], place: { cx: 0.5, cy: 0.5, w: 1, h: 1, rotation: 0 } });
+  const c2d = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
+  let px: Uint8ClampedArray = new Uint8ClampedArray(0);
+  const meanAbs = (a: Uint8ClampedArray, b: Uint8ClampedArray): number => {
+    let sum = 0;
+    for (let i = 0; i < a.length; i += 4) sum += Math.abs(a[i]! - b[i]!) + Math.abs(a[i + 1]! - b[i + 1]!) + Math.abs(a[i + 2]! - b[i + 2]!);
+    return sum / ((a.length / 4) * 3);
+  };
+  const peakAbs = (a: Uint8ClampedArray, b: Uint8ClampedArray): number => {
+    let peak = 0;
+    for (let i = 0; i < a.length; i += 4) peak = Math.max(peak, Math.abs(a[i]! - b[i]!), Math.abs(a[i + 1]! - b[i + 1]!), Math.abs(a[i + 2]! - b[i + 2]!));
+    return peak;
+  };
+  const grid = (items: DrawItem[], time = 1.37): number[] => {
+    renderer.render(items, time);
+    c2d.drawImage(renderer.canvas, 0, 0);
+    px = c2d.getImageData(0, 0, w, h).data;
+    const cells: number[] = [];
+    for (let gy = 0; gy < 6; gy++) {
+      for (let gx = 0; gx < 8; gx++) {
+        const sum = [0, 0, 0];
+        for (let y = gy * 16; y < gy * 16 + 16; y++) {
+          for (let x = gx * 20; x < gx * 20 + 20; x++) {
+            const i = (y * w + x) * 4;
+            sum[0]! += px[i]!;
+            sum[1]! += px[i + 1]!;
+            sum[2]! += px[i + 2]!;
+          }
+        }
+        cells.push(sum[0]! / 320, sum[1]! / 320, sum[2]! / 320);
+      }
+    }
+    return cells;
+  };
+  const cellsA = grid([layer(0)]);
+  const pxA = px;
+  const cellsB = grid([layer(1)]);
+  const pxB = px;
+  const out: FxTestResult[] = [
+    { id: 'plain-a', kind: 'effect', error: null, cells: cellsA, change: 0, peak: 0 },
+    { id: 'plain-b', kind: 'effect', error: null, cells: cellsB, change: 0, peak: 0 },
+  ];
+  for (const def of listFx()) {
+    const error = await renderer.check(def);
+    if (error) {
+      out.push({ id: def.id, kind: def.kind, error, cells: [], change: 0, peak: 0 });
+      continue;
+    }
+    const params = packParams(def);
+    if (def.kind === 'transition') {
+      const at = (progress: number) => grid([{ transition: { def, params }, progress, a: layer(0), b: layer(1) }]);
+      const start = at(0);
+      const end = at(1);
+      const cells = at(0.4);
+      out.push({ id: def.id, kind: def.kind, error: null, cells, change: meanAbs(px, pxA), peak: peakAbs(px, pxA), changeB: meanAbs(px, pxB), start, end });
+    } else {
+      const item = { ...layer(0), effects: [{ def, params }] };
+      // Effects that pulse or flicker may be idle at one instant; take the largest change over a few.
+      let change = 0;
+      let peak = 0;
+      for (const time of [2.6, 3.13, 0.71]) {
+        grid([item], time);
+        change = Math.max(change, meanAbs(px, pxA));
+        peak = Math.max(peak, peakAbs(px, pxA));
+      }
+      const cells = grid([item]);
+      out.push({ id: def.id, kind: def.kind, error: null, cells, change: Math.max(change, meanAbs(px, pxA)), peak: Math.max(peak, peakAbs(px, pxA)) });
+    }
+  }
+  return out;
+}
+
+/** Renders the frame at `t` through every effect at thumbnail size, for the effects browser. */
+async function fxThumbnails(t: Rational): Promise<FxThumbnails> {
+  const renderer = await auxRenderer();
+  const aspect = project ? project.canvas.width / project.canvas.height : 16 / 9;
+  const tileH = 60;
+  const tileW = Math.max(34, Math.min(107, Math.round(tileH * aspect)));
+  renderer.resize(tileW * 2, tileH * 2);
+  // The picture the effects are shown on: the current frame, or a test picture if the timeline is empty there.
+  const base = new OffscreenCanvas(tileW * 2, tileH * 2);
+  const b2d = base.getContext('2d')!;
+  const frame = await compositor.frameAt(t, false, tileH * 2);
+  try {
+    if (frame.items.length) {
+      renderer.render(frame.items, toSeconds(t));
+      b2d.drawImage(renderer.canvas, 0, 0);
+    } else {
+      b2d.drawImage(testPicture(0), 0, 0, base.width, base.height);
+    }
+  } finally {
+    frame.release();
+  }
+  // Transitions need a second picture; a recoloured copy makes the change easy to see.
+  const other = new OffscreenCanvas(base.width, base.height);
+  const o2d = other.getContext('2d')!;
+  o2d.filter = 'hue-rotate(150deg) brightness(0.75) contrast(1.2)';
+  o2d.drawImage(base, 0, 0);
+  const defs = listFx();
+  const cols = 12;
+  const sprite = new OffscreenCanvas(cols * tileW, Math.ceil(defs.length / cols) * tileH);
+  const s2d = sprite.getContext('2d')!;
+  renderer.resize(tileW, tileH);
+  const layer = (source: OffscreenCanvas): LayerDraw => ({ source, width: source.width, height: source.height, rotation: 0, opacity: 1, effects: [], place: { cx: 0.5, cy: 0.5, w: 1, h: 1, rotation: 0 } });
+  defs.forEach((def, i) => {
+    const params = packParams(def);
+    const items: DrawItem[] = def.kind === 'transition' ? [{ transition: { def, params }, progress: 0.5, a: layer(base), b: layer(other) }] : [{ ...layer(base), effects: [{ def, params }] }];
+    renderer.render(items, toSeconds(t) + 0.4);
+    s2d.drawImage(renderer.canvas, (i % cols) * tileW, Math.floor(i / cols) * tileH);
+  });
+  return { sprite: await sprite.convertToBlob({ type: 'image/webp', quality: 0.82 }), ids: defs.map((d) => d.id), tileW, tileH, cols };
+}
+
 async function handleCall(msg: EngineCall): Promise<{ value: EngineReplies[EngineCall['type']]; transfer?: Transferable[] }> {
   switch (msg.type) {
     case 'init': {
@@ -232,6 +398,10 @@ async function handleCall(msg: EngineCall): Promise<{ value: EngineReplies[Engin
       const w = await waveform(msg.assetId, msg.bucketsPerSecond);
       return { value: w, transfer: [w.peaks.buffer] };
     }
+    case 'fxSelfTest':
+      return { value: await fxSelfTest() };
+    case 'fxThumbnails':
+      return { value: await fxThumbnails(msg.t) };
     case 'export': {
       if (exportJob) throw new EngineError('internal', 'An export is already running');
       if (!project) throw new EngineError('no-media', 'No project is open');

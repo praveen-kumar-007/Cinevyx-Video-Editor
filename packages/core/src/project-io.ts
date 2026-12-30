@@ -44,6 +44,14 @@ const MIGRATIONS: ((doc: Record<string, unknown>) => Record<string, unknown>)[] 
       }),
     })),
   }),
+  // 2 -> 3: clips gain an effect stack and an incoming transition.
+  (doc) => ({
+    ...doc,
+    tracks: (doc['tracks'] as { clips: Record<string, unknown>[] }[]).map((t) => ({
+      ...t,
+      clips: t.clips.map((c) => ({ ...c, effects: [], transitionIn: null })),
+    })),
+  }),
 ];
 
 export function serializeProject(p: Project): string {

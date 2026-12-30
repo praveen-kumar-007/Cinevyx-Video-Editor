@@ -1,5 +1,5 @@
 import { removeKey, setEase, setValue, shiftKeys, evalAnim, keyAt } from './anim';
-import { type Anim, type AnimProp, type Asset, type Clip, type Ease, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
+import { type Anim, type AnimProp, type Asset, type Clip, type Ease, type EffectInstance, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
 import { clipEnd, findClip } from './timeline';
 import { type Rational, ZERO, add, clamp, cmp, div, eq, gt, gte, lt, lte, max, min, rat, sub } from './time';
 
@@ -30,6 +30,15 @@ export type Command =
   | { type: 'toggleKey'; clipId: Id; prop: AnimProp; at: Rational }
   | { type: 'setEase'; clipId: Id; prop: AnimProp; at: Rational; ease: Ease }
   | { type: 'setText'; clipId: Id; text: Partial<TextProps> }
+  | { type: 'addEffect'; clipId: Id; effect: EffectInstance; index?: number }
+  | { type: 'removeEffect'; clipId: Id; effectId: Id }
+  | { type: 'moveEffect'; clipId: Id; effectId: Id; toIndex: number }
+  | { type: 'setEffect'; clipId: Id; effectId: Id; enabled?: boolean; colors?: Record<string, string> }
+  /** Sets a number setting of an effect; written as a keyframe at `at` when it has keys or `key` is true. */
+  | { type: 'setEffectValue'; clipId: Id; effectId: Id; param: string; value: number; at: Rational; key?: boolean }
+  /** `fallback` is the value to key when the setting has never been changed (the plug-in default). */
+  | { type: 'toggleEffectKey'; clipId: Id; effectId: Id; param: string; at: Rational; fallback: number }
+  | { type: 'setTransition'; clipId: Id; transition: { type: string; duration: Rational } | null }
   | { type: 'addMarker'; marker: Marker }
   | { type: 'updateMarker'; markerId: Id; time?: Rational; label?: string; color?: string }
   | { type: 'removeMarker'; markerId: Id }
@@ -85,7 +94,8 @@ function withAnim(clip: Clip, prop: AnimProp, anim: Anim): Clip {
 function mapAnims(clip: Clip, fn: (a: Anim) => Anim): Clip {
   const tr = clip.transform;
   const transform = { x: fn(tr.x), y: fn(tr.y), scale: fn(tr.scale), rotation: fn(tr.rotation), opacity: fn(tr.opacity) };
-  return clip.kind === 'media' ? { ...clip, transform, volume: fn(clip.volume) } : { ...clip, transform };
+  const effects = clip.effects.map((e) => ({ ...e, values: Object.fromEntries(Object.entries(e.values).map(([k, a]) => [k, fn(a)])) }));
+  return clip.kind === 'media' ? { ...clip, transform, effects, volume: fn(clip.volume) } : { ...clip, transform, effects };
 }
 
 /**
@@ -111,7 +121,8 @@ function carve(clips: readonly Clip[], start: Rational, end: Rational): Clip[] {
     if (lt(c.start, start)) out.push({ ...c, duration: sub(start, c.start) });
     if (gt(cEnd, end)) {
       // If both sides survive, the right side is a new clip.
-      out.push({ ...cutHead(c, sub(end, c.start)), id: lt(c.start, start) ? newId('c') : c.id });
+      const keepsHead = !lt(c.start, start);
+      out.push({ ...cutHead(c, sub(end, c.start)), id: keepsHead ? c.id : newId('c'), transitionIn: null });
     }
   }
   return out;
@@ -293,7 +304,7 @@ function splitClips(p: Project, clipIds: Id[], at: Rational): Project {
       if (!newLinks.has(linkId)) newLinks.set(linkId, newId('l'));
       linkId = newLinks.get(linkId)!;
     }
-    const right: Clip = { ...cutHead(clip, cut), id: newId('c'), linkId };
+    const right: Clip = { ...cutHead(clip, cut), id: newId('c'), linkId, transitionIn: null, effects: cutHead(clip, cut).effects.map((e) => ({ ...e, id: newId('e') })) };
     p = mapTrack(p, track.id, (t) => ({
       ...t,
       clips: [...t.clips.map((c) => (c.id === clip.id ? { ...c, duration: cut } : c)), right].sort(byStart),
@@ -323,6 +334,10 @@ function deleteClips(p: Project, clipIds: Id[], ripple: boolean): Project {
 function updateClip(p: Project, clipId: Id, fn: (c: Clip) => Clip): Project {
   const { track } = requireClip(p, clipId);
   return mapTrack(p, track.id, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === clipId ? fn(c) : c)) }));
+}
+
+function updateEffect(p: Project, clipId: Id, effectId: Id, fn: (e: EffectInstance, c: Clip) => EffectInstance): Project {
+  return updateClip(p, clipId, (c) => ({ ...c, effects: c.effects.map((e) => (e.id === effectId ? fn(e, c) : e)) }));
 }
 
 export function applyCommand(p: Project, cmd: Command): Project {
@@ -395,6 +410,40 @@ export function applyCommand(p: Project, cmd: Command): Project {
       });
     case 'setText':
       return updateClip(p, cmd.clipId, (c) => (c.kind === 'text' ? { ...c, text: { ...c.text, ...cmd.text } } : c));
+    case 'addEffect':
+      return updateClip(p, cmd.clipId, (c) => {
+        const effects = [...c.effects];
+        effects.splice(cmd.index ?? effects.length, 0, cmd.effect);
+        return { ...c, effects };
+      });
+    case 'removeEffect':
+      return updateClip(p, cmd.clipId, (c) => ({ ...c, effects: c.effects.filter((e) => e.id !== cmd.effectId) }));
+    case 'moveEffect':
+      return updateClip(p, cmd.clipId, (c) => {
+        const from = c.effects.findIndex((e) => e.id === cmd.effectId);
+        if (from < 0) return c;
+        const effects = [...c.effects];
+        const [e] = effects.splice(from, 1);
+        effects.splice(Math.max(0, Math.min(effects.length, cmd.toIndex)), 0, e!);
+        return { ...c, effects };
+      });
+    case 'setEffect':
+      return updateEffect(p, cmd.clipId, cmd.effectId, (e) => ({ ...e, enabled: cmd.enabled ?? e.enabled, colors: cmd.colors ? { ...e.colors, ...cmd.colors } : e.colors }));
+    case 'setEffectValue':
+      return updateEffect(p, cmd.clipId, cmd.effectId, (e, c) => ({
+        ...e,
+        values: { ...e.values, [cmd.param]: setValue(e.values[cmd.param] ?? { v: cmd.value }, cmd.value, sub(cmd.at, c.start), cmd.key) },
+      }));
+    case 'toggleEffectKey':
+      return updateEffect(p, cmd.clipId, cmd.effectId, (e, c) => {
+        const a = e.values[cmd.param] ?? { v: cmd.fallback };
+        const rel = sub(cmd.at, c.start);
+        return { ...e, values: { ...e.values, [cmd.param]: keyAt(a, rel) ? removeKey(a, rel) : setValue(a, evalAnim(a, rel), rel, true) } };
+      });
+    case 'setTransition': {
+      if (cmd.transition && lte(cmd.transition.duration, ZERO)) throw new EditError('invalid', 'A transition needs a length');
+      return updateClip(p, cmd.clipId, (c) => ({ ...c, transitionIn: cmd.transition }));
+    }
     case 'addMarker':
       return { ...p, markers: [...p.markers, cmd.marker].sort((a, b) => cmp(a.time, b.time)) };
     case 'updateMarker':

@@ -4,7 +4,7 @@ import {
   newId, parseProject, projectDuration, rat, readZipDirectory, redo, serializeProject, snapToFrame, toSeconds, undo, withFreshIds, withLinked, writeZip,
   ZipError, type ZipSource,
 } from '@cinevyx/core';
-import { EngineClient, EngineError, type ExportSettings, type MediaInfo, type RendererBackend, type Snapshot } from '@cinevyx/engine';
+import { EngineClient, EngineError, type ExportSettings, type FxDef, type MediaInfo, type RendererBackend, type Snapshot, getFx, instantiateFx, registerBuiltinFx } from '@cinevyx/engine';
 import { type DbClient, type ExportTarget, findProblems, getPlatform } from '@cinevyx/platform';
 import { type Lang, type MessageKey, isMessageKey } from './i18n';
 import { type AssetUi, type Notice, type ProjectSummary, selectProject, useStore } from './store';
@@ -16,6 +16,8 @@ export interface ExportChoice {
   /** Multiplier on the default bitrate: 1 is standard, 1.5 is high. */
   quality: number;
 }
+
+registerBuiltinFx();
 
 const even = (x: number) => Math.max(2, Math.round(x / 2) * 2);
 const IMAGE_SECONDS = 5;
@@ -621,6 +623,82 @@ class Controller {
     if (this.edit({ type: 'batch', commands: cmds }, 'history.add-text')) this.set({ selection: [clip.id], phoneTab: this.state.phoneTab === 'media' ? 'inspector' : this.state.phoneTab });
   }
 
+  // ---------------------------------------------------------------- effects
+
+  /** The clips an effect should go on: the selected picture or text clips, else whatever is on top under the playhead. */
+  private fxTargets(): Clip[] {
+    const p = this.project;
+    if (!p) return [];
+    const picked = this.state.selection.map((id) => findClip(p, id)).filter((h): h is NonNullable<typeof h> => !!h && h.track.kind !== 'audio');
+    if (picked.length) return picked.map((h) => h.clip);
+    const t = this.state.time;
+    for (const track of [...p.tracks].reverse()) {
+      if (track.kind === 'audio' || track.hidden || track.locked) continue;
+      const c = track.clips.find((k) => !gt(k.start, t) && gt(clipEnd(k), t));
+      if (c) return [c];
+    }
+    return [];
+  }
+
+  /** Applies an effect, filter or transition from the browser. */
+  applyFx(id: string): void {
+    const def = getFx(id);
+    const p = this.project;
+    if (!def || !p) return;
+    const targets = this.fxTargets();
+    if (targets.length === 0) return void this.info('fx.select-clip');
+    if (def.kind === 'transition') {
+      const cmds: Command[] = [];
+      for (const clip of targets) {
+        const hit = findClip(p, clip.id)!;
+        const prev = hit.track.clips[hit.clipIndex - 1];
+        if (!prev || !(clipEnd(prev).n === clip.start.n && clipEnd(prev).d === clip.start.d)) continue;
+        // One second, or less if either clip is short.
+        const shortest = lt(prev.duration, clip.duration) ? prev.duration : clip.duration;
+        const duration = snapToFrame(lt(shortest, rat(2)) ? mul(shortest, rat(1, 2)) : rat(1), p.frameRate);
+        cmds.push({ type: 'setTransition', clipId: clip.id, transition: { type: def.id, duration } });
+      }
+      if (cmds.length === 0) return void this.info('fx.need-two-clips');
+      this.edit({ type: 'batch', commands: cmds }, 'history.transition');
+      return;
+    }
+    const cmds: Command[] = [];
+    for (const clip of targets) {
+      if (def.kind === 'filter') {
+        // One look at a time: a new filter takes the place of the old one.
+        const old = clip.effects.findIndex((e) => getFx(e.type)?.kind === 'filter');
+        if (old >= 0) cmds.push({ type: 'removeEffect', clipId: clip.id, effectId: clip.effects[old]!.id });
+        cmds.push({ type: 'addEffect', clipId: clip.id, effect: instantiateFx(def, newId('e')), index: old >= 0 ? old : undefined });
+      } else {
+        cmds.push({ type: 'addEffect', clipId: clip.id, effect: instantiateFx(def, newId('e')) });
+      }
+    }
+    if (this.edit({ type: 'batch', commands: cmds }, def.kind === 'filter' ? 'history.filter' : 'history.effect')) {
+      this.set({ selection: withLinked(p, targets.map((c) => c.id)), phoneTab: this.state.phoneTab ? 'inspector' : null });
+    }
+  }
+
+  private thumbsBusy = false;
+  /** Rebuilds the effect previews from the frame under the playhead. */
+  async refreshFxThumbs(): Promise<void> {
+    if (!this.engine || this.thumbsBusy || this.state.exportState.phase === 'running' || this.state.playing) return;
+    this.thumbsBusy = true;
+    try {
+      const r = await this.engine.fxThumbnails(this.state.time);
+      const old = this.state.fxThumbs;
+      this.set({ fxThumbs: { url: URL.createObjectURL(r.sprite), index: Object.fromEntries(r.ids.map((id, i) => [id, i])), tileW: r.tileW, tileH: r.tileH, cols: r.cols } });
+      if (old) URL.revokeObjectURL(old.url);
+    } catch (err) {
+      console.warn('[fx] previews failed:', err);
+    } finally {
+      this.thumbsBusy = false;
+    }
+  }
+
+  fxDef(type: string): FxDef | undefined {
+    return getFx(type);
+  }
+
   /** The time a property edit applies to: the playhead, kept inside the clip. */
   propTime(clipId: Id): Rational {
     const p = selectProject(this.state);
@@ -661,6 +739,11 @@ class Controller {
     const p = this.project;
     if (!p) return;
     this.seek(add(this.state.time, mul(rat(delta), frameTime(1, p.frameRate))));
+  }
+
+  fxSelfTest() {
+    if (!this.engine) throw new Error('Engine not ready');
+    return this.engine.fxSelfTest();
   }
 
   snapshot(t: Rational, maxWidth: number): Promise<Snapshot> {

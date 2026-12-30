@@ -80,5 +80,12 @@ test scripts find the tools themselves (`scripts/tools.mjs`, `apps/android/scrip
 - Tests use system Chrome (`channel: 'chrome'`); bundled Chromium has no H.264 or AAC.
 - The network on this PC drops connections. Retry downloads; do not assume a failure is real
   until it repeats.
-- The WGSL and GLSL shaders are hand-paired (`packages/engine/src/render/shaders.ts`). Change
-  both together; the "WebGL2 fallback draws the same picture" test guards parity.
+- Effects are written in CXSL, a strict WGSL subset translated to GLSL automatically
+  (`packages/engine/src/fx/lang.ts` lists the rules). After adding or changing an effect run
+  `pnpm exec playwright test --project=desktop m3-effects`: it compiles and renders every effect
+  on both back ends and compares them.
+- In CXSL use `sstep(a, b, x)`, never the built-in `smoothstep` with scalar edges: reversed
+  edges are undefined on some GPUs. Avoid names reserved in WGSL or GLSL (`flat`, `filter`,
+  `sample`, `mod`, `target`, `input`, `output`, `half`).
+- A late position report from an old seek once moved the playhead back; seeks and playback are
+  tagged (`seq`, `playId`) and stale reports dropped. Keep that when touching the worker protocol.
