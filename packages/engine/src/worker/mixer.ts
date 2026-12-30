@@ -19,7 +19,8 @@ class ClipAudio {
   /** Number of output frames produced so far. */
   produced = 0;
 
-  constructor(sink: AudioSampleSink, srcRate: number, private readonly startSec: number) {
+  /** `speed` 2 reads the source twice as fast (and, like tape, raises the pitch). */
+  constructor(sink: AudioSampleSink, srcRate: number, private readonly startSec: number, private readonly speed = 1) {
     this.srcRate = srcRate;
     this.iter = sink.samples(Math.max(0, startSec));
     this.bufStart = Math.floor(startSec * srcRate);
@@ -76,7 +77,7 @@ class ClipAudio {
 
   /** Adds the next `n` output frames into the mix buffers at `offset`, with gain ramping from `gain0` to `gain1`. */
   async readInto(outL: Float32Array, outR: Float32Array, offset: number, n: number, gain0: number, gain1: number): Promise<void> {
-    const ratio = this.srcRate / MIX_RATE;
+    const ratio = (this.srcRate / MIX_RATE) * this.speed;
     const base = this.startSec * this.srcRate;
     const lastPos = base + (this.produced + n - 1) * ratio;
     await this.fill(Math.floor(lastPos) + 2);
@@ -136,7 +137,9 @@ export class Mixer {
     for (const track of p.tracks) {
       if (track.kind !== 'audio' || track.muted) continue;
       for (const clip of track.clips) {
-        if (clip.kind !== 'media') continue;
+        // Reversed and frozen clips are silent for now (reverse audio is not implemented yet).
+        if (clip.kind !== 'media' || clip.reverse || clip.freeze) continue;
+        const speed = toSeconds(clip.speed);
         const cs = Math.round(toSeconds(clip.start) * MIX_RATE);
         const ce = Math.round(toSeconds(clip.start) * MIX_RATE + toSeconds(clip.duration) * MIX_RATE);
         if (ce <= start) continue;
@@ -153,7 +156,7 @@ export class Mixer {
           entry?.reader.dispose();
           const sink = asset.audioSink();
           if (!sink) continue;
-          entry = { reader: new ClipAudio(sink, info.sampleRate, toSeconds(clip.sourceIn) + (from - cs) / MIX_RATE), nextFrame: from };
+          entry = { reader: new ClipAudio(sink, info.sampleRate, toSeconds(clip.sourceIn) + ((from - cs) / MIX_RATE) * speed, speed), nextFrame: from };
           this.clips.set(clip.id, entry);
         }
         entry.nextFrame = from + count;

@@ -52,6 +52,14 @@ const MIGRATIONS: ((doc: Record<string, unknown>) => Record<string, unknown>)[] 
       clips: t.clips.map((c) => ({ ...c, effects: [], transitionIn: null })),
     })),
   }),
+  // 3 -> 4: blend mode on every clip; speed, reverse and freeze on media clips.
+  (doc) => ({
+    ...doc,
+    tracks: (doc['tracks'] as { clips: Record<string, unknown>[] }[]).map((t) => ({
+      ...t,
+      clips: t.clips.map((c) => (c['kind'] === 'media' ? { ...c, blend: 'normal', speed: { n: 1, d: 1 }, reverse: false, freeze: false } : { ...c, blend: 'normal' })),
+    })),
+  }),
 ];
 
 export function serializeProject(p: Project): string {

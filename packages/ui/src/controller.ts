@@ -1,6 +1,6 @@
 import {
   type AnimProp, type Asset, type Clip, type Command, EditError, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
-  clamp, clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, isFree, lt, makeMediaClip, makeTextClip, max, mul,
+  clamp, clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, gte, isFree, lt, makeAdjustClip, makeMediaClip, makeTextClip, max, mul, sourceTime,
   newId, parseProject, projectDuration, rat, readZipDirectory, redo, serializeProject, snapToFrame, toSeconds, undo, withFreshIds, withLinked, writeZip,
   ZipError, type ZipSource,
 } from '@cinevyx/core';
@@ -697,6 +697,57 @@ class Controller {
 
   fxDef(type: string): FxDef | undefined {
     return getFx(type);
+  }
+
+  /** Holds the picture under the playhead for two seconds; everything after it moves later. */
+  freezeFrame(): void {
+    const p = this.project;
+    if (!p) return;
+    const t = snapToFrame(this.state.time, p.frameRate);
+    const under = (tr: Project['tracks'][number]) => tr.clips.find((c) => !gt(c.start, t) && gt(clipEnd(c), t));
+    const picked = this.state.selection.map((id) => findClip(p, id)).find((h) => h && h.track.kind === 'video' && h.clip.kind === 'media' && under(h.track)?.id === h.clip.id);
+    const track = picked?.track ?? [...p.tracks].reverse().find((tr) => tr.kind === 'video' && !tr.locked && !tr.hidden && under(tr)?.kind === 'media');
+    const clip = track ? under(track) : undefined;
+    if (!track || !clip || clip.kind !== 'media' || p.assets[clip.assetId]?.kind !== 'video') return void this.info('edit.nothing-to-freeze');
+    const hold = frameTime(Math.max(1, frameAt(rat(2), p.frameRate)), p.frameRate);
+    const still: Clip = { ...makeMediaClip({ id: newId('c'), assetId: clip.assetId, start: t, duration: hold, sourceIn: sourceTime(clip, t) }), freeze: true, transform: clip.transform, effects: clip.effects.map((e) => ({ ...e, id: newId('e') })) };
+    const linked = withLinked(p, [clip.id]);
+    const split: Command = { type: 'splitClips', clipIds: linked, at: t, newIds: Object.fromEntries(linked.map((id) => [id, newId('c')])) };
+    const after = applyCommand(p, split);
+    const cmds: Command[] = [split, { type: 'insertClips', items: [{ trackId: track.id, clip: still }], mode: 'ripple' }];
+    // Linked sound on other tracks moves by the same amount, leaving silence under the still.
+    const linkTracks = new Set(linked.map((id) => findClip(p, id)!.track.id).filter((id) => id !== track.id));
+    const moves = after.tracks.filter((tr) => linkTracks.has(tr.id)).flatMap((tr) => tr.clips.filter((c) => gte(c.start, t)).map((c) => ({ clipId: c.id, trackId: tr.id, start: add(c.start, hold) })));
+    if (moves.length) cmds.push({ type: 'moveClips', moves, onOverlap: 'reject' });
+    if (this.edit({ type: 'batch', commands: cmds }, 'history.freeze')) this.set({ selection: [still.id] });
+  }
+
+  /** Adds a three-second adjustment clip at the playhead: effects put on it apply to every layer beneath. */
+  addAdjustment(): void {
+    const p = this.project;
+    if (!p) return;
+    const start = snapToFrame(this.state.time, p.frameRate);
+    const duration = frameTime(Math.max(1, frameAt(rat(3), p.frameRate)), p.frameRate);
+    const clip = makeAdjustClip({ id: newId('c'), start, duration });
+    const cmds: Command[] = [];
+    let track = p.tracks.find((t) => t.kind === 'fx' && !t.locked && isFree(t, start, duration));
+    if (!track) {
+      track = createTrack('fx', `FX${p.tracks.filter((t) => t.kind === 'fx').length + 1}`);
+      cmds.push({ type: 'addTrack', track });
+    }
+    cmds.push({ type: 'insertClips', items: [{ trackId: track.id, clip }], mode: 'overwrite' });
+    if (this.edit({ type: 'batch', commands: cmds }, 'history.adjust')) this.set({ selection: [clip.id], leftTab: 'effects' });
+  }
+
+  /** Sets speed and direction on a clip and on the sound or picture linked to it. */
+  setSpeed(clipId: Id, speed: Rational, reverse?: boolean): void {
+    const p = this.project;
+    if (!p) return;
+    const ids = withLinked(p, [clipId]).filter((id) => {
+      const c = findClip(p, id)?.clip;
+      return c?.kind === 'media' && !c.freeze;
+    });
+    this.edit({ type: 'batch', commands: ids.map((id) => ({ type: 'setSpeed', clipId: id, speed, reverse })) }, 'history.speed');
   }
 
   /** The time a property edit applies to: the playhead, kept inside the clip. */

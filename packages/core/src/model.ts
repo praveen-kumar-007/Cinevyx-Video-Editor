@@ -1,10 +1,15 @@
 import type { Rational } from './time';
 
 /** Bump when the saved shape changes, and add a migration in project-io.ts. */
-export const FORMAT_VERSION = 3;
+export const FORMAT_VERSION = 4;
 
 export type Id = string;
-export type TrackKind = 'video' | 'audio' | 'text';
+/** `fx` tracks hold adjustment clips, whose effects apply to everything drawn beneath them. */
+export type TrackKind = 'video' | 'audio' | 'text' | 'fx';
+
+/** How a layer's colours combine with what is beneath it. */
+export type BlendMode = 'normal' | 'multiply' | 'screen' | 'overlay' | 'soft-light' | 'add' | 'darken' | 'lighten' | 'difference';
+export const BLEND_MODES: readonly BlendMode[] = ['normal', 'multiply', 'screen', 'overlay', 'soft-light', 'add', 'darken', 'lighten', 'difference'];
 
 export interface Asset {
   id: Id;
@@ -97,6 +102,7 @@ interface ClipBase {
   /** Applied in order, first to last. */
   effects: EffectInstance[];
   transitionIn: TransitionIn | null;
+  blend: BlendMode;
 }
 
 export interface MediaClip extends ClipBase {
@@ -106,6 +112,17 @@ export interface MediaClip extends ClipBase {
   sourceIn: Rational;
   /** Gain: 1 is unchanged, 2 is double. Used on audio tracks. */
   volume: Anim;
+  /** Playback rate: 2 plays twice as fast. The clip covers `duration * speed` of its source. */
+  speed: Rational;
+  /** Plays the covered part of the source backwards. */
+  reverse: boolean;
+  /** Holds the single source frame at `sourceIn` for the whole clip. */
+  freeze: boolean;
+}
+
+/** Has no picture of its own: its effects are applied to the picture built up beneath it. */
+export interface AdjustClip extends ClipBase {
+  kind: 'adjust';
 }
 
 export interface TextClip extends ClipBase {
@@ -113,7 +130,7 @@ export interface TextClip extends ClipBase {
   text: TextProps;
 }
 
-export type Clip = MediaClip | TextClip;
+export type Clip = MediaClip | TextClip | AdjustClip;
 
 export interface Track {
   id: Id;
@@ -172,9 +189,13 @@ export const defaultText = (content: string): TextProps => ({
 });
 
 export function makeMediaClip(init: { id: Id; assetId: Id; start: Rational; duration: Rational; sourceIn: Rational; linkId?: Id | null }): MediaClip {
-  return { kind: 'media', id: init.id, assetId: init.assetId, start: init.start, duration: init.duration, sourceIn: init.sourceIn, linkId: init.linkId ?? null, transform: defaultTransform(), effects: [], transitionIn: null, volume: { v: 1 } };
+  return { kind: 'media', id: init.id, assetId: init.assetId, start: init.start, duration: init.duration, sourceIn: init.sourceIn, linkId: init.linkId ?? null, transform: defaultTransform(), effects: [], transitionIn: null, blend: 'normal', volume: { v: 1 }, speed: { n: 1, d: 1 }, reverse: false, freeze: false };
 }
 
 export function makeTextClip(init: { id: Id; start: Rational; duration: Rational; content: string }): TextClip {
-  return { kind: 'text', id: init.id, start: init.start, duration: init.duration, linkId: null, transform: defaultTransform(), effects: [], transitionIn: null, text: defaultText(init.content) };
+  return { kind: 'text', id: init.id, start: init.start, duration: init.duration, linkId: null, transform: defaultTransform(), effects: [], transitionIn: null, blend: 'normal', text: defaultText(init.content) };
+}
+
+export function makeAdjustClip(init: { id: Id; start: Rational; duration: Rational }): AdjustClip {
+  return { kind: 'adjust', id: init.id, start: init.start, duration: init.duration, linkId: null, transform: defaultTransform(), effects: [], transitionIn: null, blend: 'normal' };
 }

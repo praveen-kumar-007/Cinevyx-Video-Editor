@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { type Command, EditError, applyCommand } from './commands';
 import { canRedo, canUndo, createHistory, execute, redo, undo } from './history';
-import { type Asset, type Clip, type Project, makeMediaClip, makeTextClip } from './model';
+import { type Asset, type Clip, type Project, makeAdjustClip, makeMediaClip, makeTextClip } from './model';
 import { evalAnim } from './anim';
 import { createTrack } from './project-io';
 import { createProject, parseProject, serializeProject } from './project-io';
@@ -316,6 +316,80 @@ describe('effects and transitions', () => {
   });
 });
 
+describe('speed, reverse and freeze', () => {
+  const src = (p: Project, id: string, n: number, d = 1) => {
+    const c = findClip(p, id)!.clip;
+    return c.kind === 'media' ? toSeconds(sourceTime(c, S(n, d))) : NaN;
+  };
+
+  it('twice the speed halves the clip, keeps its source, and pulls later clips along', () => {
+    const { p } = fixture(); // b: 4..10 from source 5; c starts at 12
+    const q = run(p, { type: 'setSpeed', clipId: 'b', speed: S(2) });
+    expect(layout(q)).toBe('a:0-4@2 b:4-7@5 c:9-12@0');
+    expect([src(q, 'b', 4), src(q, 'b', 5), src(q, 'b', 13, 2)]).toEqual([5, 7, 10]);
+    // Half speed doubles it; the source (20 s long) has room.
+    const slow = run(p, { type: 'setSpeed', clipId: 'b', speed: S(1, 2) });
+    expect(layout(slow)).toBe('a:0-4@2 b:4-16@5 c:18-21@0');
+    expect(src(slow, 'b', 6)).toBe(6);
+    expect(() => run(p, { type: 'setSpeed', clipId: 'b', speed: S(1, 20) })).toThrow(/between/);
+    expect(() => run(p, { type: 'setSpeed', clipId: 'b', speed: S(101) })).toThrow(/between/);
+  });
+
+  it('keyframes stay on the same pictures when the speed changes', () => {
+    let { p } = fixture();
+    p = run(p, { type: 'setProp', clipId: 'b', prop: 'opacity', value: 0, at: S(4), key: true });
+    p = run(p, { type: 'setProp', clipId: 'b', prop: 'opacity', value: 1, at: S(10), key: true });
+    const q = run(p, { type: 'setSpeed', clipId: 'b', speed: S(2) });
+    const c = findClip(q, 'b')!.clip;
+    expect(c.transform.opacity.keys!.map((k) => toSeconds(k.t))).toEqual([0, 3]);
+  });
+
+  it('a reversed clip plays its source backwards and trims from the correct end', () => {
+    const { p } = fixture();
+    const r = run(p, { type: 'setSpeed', clipId: 'b', speed: S(1), reverse: true });
+    expect([src(r, 'b', 4), src(r, 'b', 5), src(r, 'b', 10)]).toEqual([11, 10, 5]);
+    // Trimming one second off the start drops the last second of source: 5..10 remains.
+    const head = run(r, { type: 'trimClip', clipId: 'b', edge: 'start', to: S(5), mode: 'normal' });
+    expect([src(head, 'b', 5), src(head, 'b', 10)]).toEqual([10, 5]);
+    // Trimming one second off the end drops the first second of source: 6..11 remains.
+    const tail = run(r, { type: 'trimClip', clipId: 'b', edge: 'end', to: S(9), mode: 'normal' });
+    expect([src(tail, 'b', 4), src(tail, 'b', 9)]).toEqual([11, 6]);
+    // Splitting gives two pieces that together play exactly what the whole did.
+    const sp = run(r, { type: 'splitClips', clipIds: ['b'], at: S(7) });
+    const right = sp.tracks[0]!.clips[2]!.id;
+    expect([src(sp, 'b', 4), src(sp, 'b', 6), src(sp, right, 7), src(sp, right, 10)]).toEqual([11, 9, 8, 5]);
+    // The end can be extended only while earlier source exists: 5 s of it, so to 15 at most (c is moved away first).
+    const free = run(r, { type: 'deleteClips', clipIds: ['c'], ripple: false });
+    expect(layout(run(free, { type: 'trimClip', clipId: 'b', edge: 'end', to: S(99), mode: 'normal' }))).toBe('a:0-4@2 b:4-15@0');
+  });
+
+  it('a fast clip can be extended only as far as its source lasts', () => {
+    let { p } = fixture();
+    p = run(p, { type: 'deleteClips', clipIds: ['c'], ripple: false });
+    p = run(p, { type: 'setSpeed', clipId: 'b', speed: S(4) }); // covers source 5..11 in 1.5 s
+    const longer = run(p, { type: 'trimClip', clipId: 'b', edge: 'end', to: S(99), mode: 'normal' });
+    // 9 more seconds of source at 4x is 2.25 more seconds of timeline.
+    expect(layout(longer)).toBe('a:0-4@2 b:4-7.75@5');
+  });
+
+  it('a freeze holds one frame, has no length limit, and adjustment clips live on fx tracks', () => {
+    let { p } = fixture();
+    const v = p.tracks[0]!.id;
+    const still: Clip = { ...makeMediaClip({ id: 'f', assetId: 'B', start: S(20), duration: S(2), sourceIn: S(7) }), freeze: true };
+    p = run(p, { type: 'insertClips', mode: 'overwrite', items: [{ trackId: v, clip: still }] });
+    expect([src(p, 'f', 20), src(p, 'f', 21)]).toEqual([7, 7]);
+    p = run(p, { type: 'trimClip', clipId: 'f', edge: 'end', to: S(500), mode: 'normal' });
+    expect(toSeconds(findClip(p, 'f')!.clip.duration)).toBe(480);
+    const fxTrack = createTrack('fx', 'FX1');
+    p = run(p, { type: 'addTrack', track: fxTrack });
+    const adj = makeAdjustClip({ id: 'adj', start: S(0), duration: S(5) });
+    p = run(p, { type: 'insertClips', mode: 'overwrite', items: [{ trackId: fxTrack.id, clip: adj }] });
+    expect(() => run(p, { type: 'insertClips', mode: 'overwrite', items: [{ trackId: v, clip: { ...adj, id: 'x' } }] })).toThrow(/does not fit/);
+    p = run(p, { type: 'setBlend', clipId: 'b', blend: 'screen' });
+    expect(findClip(p, 'b')!.clip.blend).toBe('screen');
+  });
+});
+
 describe('history', () => {
   it('undoes and redoes, and a batch is one step', () => {
     const { p } = fixture();
@@ -362,7 +436,8 @@ describe('project file', () => {
       ],
     };
     const p = parseProject(JSON.stringify(v1));
-    expect(p.formatVersion).toBe(3);
+    expect(p.formatVersion).toBe(4);
+    expect(p.tracks[0]!.clips[0]).toMatchObject({ blend: 'normal', speed: { n: 1, d: 1 }, reverse: false, freeze: false });
     expect(p.tracks[0]!.clips[0]!.effects).toEqual([]);
     expect(p.tracks[0]!.clips[0]!.transitionIn).toBeNull();
     const [c1, c2] = [p.tracks[0]!.clips[0]!, p.tracks[1]!.clips[0]!];

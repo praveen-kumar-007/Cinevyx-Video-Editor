@@ -12,7 +12,7 @@ async function installClipHelper(page: Page): Promise<void> {
     const one = (v: number) => ({ v });
     (globalThis as any).mediaClip = (id: string, assetId: string, start: number, duration: number, sourceIn = 0) => ({
       kind: 'media', id, assetId, start: { n: start, d: 1 }, duration: { n: duration, d: 1 }, sourceIn: { n: sourceIn, d: 1 }, linkId: null,
-      transform: { x: one(0), y: one(0), scale: one(1), rotation: one(0), opacity: one(1) }, volume: one(1), effects: [], transitionIn: null,
+      transform: { x: one(0), y: one(0), scale: one(1), rotation: one(0), opacity: one(1) }, volume: one(1), effects: [], transitionIn: null, blend: 'normal', speed: { n: 1, d: 1 }, reverse: false, freeze: false,
     });
   });
 }

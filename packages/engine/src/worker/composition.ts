@@ -1,4 +1,4 @@
-import { type Clip, type Id, type Project, type Rational, type Track, ZERO, add, clipAt, clipEnd, div, eq, evalAnim, gte, lt, max, min, rat, sub, toSeconds } from '@cinevyx/core';
+import { type Clip, type Id, type Project, type Rational, type Track, ZERO, add, clipAt, clipEnd, div, eq, evalAnim, gte, lt, max, min, rat, sourceTime, sub, toSeconds } from '@cinevyx/core';
 import type { VideoSample, VideoSampleSink } from 'mediabunny';
 import { getFx, packParams } from '../fx/registry';
 import type { MediaReader } from '../media/reader';
@@ -152,6 +152,8 @@ export class Compositor {
     const opacity = Math.min(1, Math.max(0, evalAnim(tr.opacity, rel)));
     if (opacity <= 0 || now.scale <= 0) return null;
     const effects = this.passes(clip, rel);
+    const blend = clip.blend;
+    if (clip.kind === 'adjust') return null;
     if (clip.kind === 'text') {
       if (!clip.text.content.trim()) return null;
       await ensureFont(clip.text.font);
@@ -160,15 +162,15 @@ export class Compositor {
       const bmp = rasterizeText(clip.text, clip.text.size * renderHeight * rasterScale);
       const k = now.scale / rasterScale;
       const renderWidth = (renderHeight * cw) / ch;
-      return { source: bmp, width: bmp.width, height: bmp.height, rotation: 0, opacity, effects, place: { cx: 0.5 + now.x, cy: 0.5 + now.y, w: (bmp.width * k) / renderWidth, h: (bmp.height * k) / renderHeight, rotation: now.rotation } };
+      return { source: bmp, width: bmp.width, height: bmp.height, rotation: 0, opacity, effects, blend, place: { cx: 0.5 + now.x, cy: 0.5 + now.y, w: (bmp.width * k) / renderWidth, h: (bmp.height * k) / renderHeight, rotation: now.rotation } };
     }
     const reader = this.assets.get(clip.assetId);
     if (!reader) return null;
-    if (reader.image) return { source: reader.image, width: reader.image.width, height: reader.image.height, rotation: 0, opacity, effects, place: fitPlacement(reader.image.width, reader.image.height, cw, ch, now) };
+    if (reader.image) return { source: reader.image, width: reader.image.width, height: reader.image.height, rotation: 0, opacity, effects, blend, place: fitPlacement(reader.image.width, reader.image.height, cw, ch, now) };
     if (!reader.videoTrack) return null;
     // Outside the clip, keep within the source file (one frame short of its end).
     const lastFrame = max(ZERO, sub(reader.info.duration, div(rat(1), p.frameRate)));
-    const sec = toSeconds(min(max(ZERO, add(clip.sourceIn, rel)), lastFrame));
+    const sec = toSeconds(min(max(ZERO, sourceTime(clip, t)), lastFrame));
     let sample: VideoSample | null;
     if (sequential) {
       c.live.add(clip.id);
@@ -193,7 +195,7 @@ export class Compositor {
     const sideways = sample.rotation === 90 || sample.rotation === 270;
     const dw = sideways ? frame.displayHeight : frame.displayWidth;
     const dh = sideways ? frame.displayWidth : frame.displayHeight;
-    return { source: frame, width: frame.displayWidth, height: frame.displayHeight, rotation: sample.rotation, opacity, effects, place: fitPlacement(dw, dh, cw, ch, now) };
+    return { source: frame, width: frame.displayWidth, height: frame.displayHeight, rotation: sample.rotation, opacity, effects, blend, place: fitPlacement(dw, dh, cw, ch, now) };
   }
 
   /**
@@ -209,6 +211,12 @@ export class Compositor {
     if (p) {
       const jobs = p.tracks.map(async (track): Promise<DrawItem | null> => {
         if (track.kind === 'audio' || track.hidden) return null;
+        if (track.kind === 'fx') {
+          const adj = clipAt(track, t);
+          if (!adj) return null;
+          const rel = sub(t, adj.start);
+          return { adjust: this.passes(adj, rel), strength: Math.min(1, Math.max(0, evalAnim(adj.transform.opacity, rel))) };
+        }
         if (sequential && track.kind === 'video') this.preroll(track.clips, t, c.live);
         const tr = activeTransition(track, t);
         if (tr) {
@@ -252,7 +260,8 @@ export class Compositor {
       if (this.sources.has(c.id)) continue;
       const reader = this.assets.get(c.assetId);
       if (!reader?.videoTrack) continue;
-      const from = Math.max(0, toSeconds(c.sourceIn) - lead);
+      // Where this clip's first picture is in its source (the far end for a reversed clip).
+      const from = Math.max(0, toSeconds(sourceTime(c, c.start)) - (c.reverse ? 0 : lead * toSeconds(c.speed)));
       const src = new FrameSource(reader.videoSink(), from);
       this.sources.set(c.id, src);
       void src.frameAt(from).catch(() => undefined);

@@ -79,6 +79,7 @@ input, textarea { user-select: text; }
   .cx-clip-video { @apply border-accent/50 bg-[#2a2550]; }
   .cx-clip-audio { @apply border-ok/40 bg-[#12302b]; }
   .cx-clip-text { @apply border-warn/50 bg-[#3a2f14]; }
+  .cx-clip-fx { @apply border-danger/50 bg-[#3a1a26]; }
   .cx-transition-mark { @apply pointer-events-none absolute bottom-0 left-0 top-0 bg-gradient-to-r from-text/60 to-transparent; }
   .cx-fx-tile { @apply flex w-full flex-col items-center gap-1 rounded-lg border border-transparent p-1 text-text transition-colors hover:border-line hover:bg-surface-2 focus-visible:outline-2 focus-visible:outline-accent; }
   .cx-fx-thumb { @apply flex h-[60px] w-full items-center justify-center overflow-hidden rounded-md bg-black; }

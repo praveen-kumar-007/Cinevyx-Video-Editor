@@ -1,5 +1,5 @@
 import type { Clip, Id, MediaClip, Project, Track } from './model';
-import { type Rational, ZERO, add, gt, gte, lt, lte, max, min, sub } from './time';
+import { type Rational, ZERO, add, div, gt, gte, lt, lte, max, min, mul, sub } from './time';
 
 /** Read-only helpers over a project. None of these change anything. */
 
@@ -37,9 +37,43 @@ export function clipAt(track: Track, t: Rational): Clip | null {
   return null;
 }
 
-/** Source time shown by `clip` at timeline time `t`. */
+/** Length of source a clip covers: its timeline length times its speed. A freeze covers nothing. */
+export function sourceSpan(clip: MediaClip): Rational {
+  return clip.freeze ? ZERO : mul(clip.duration, clip.speed);
+}
+
+/**
+ * Source time shown by `clip` at timeline time `t`, allowing for speed, reverse and freeze.
+ * For a reversed clip the value at its very start is the end of its source range (exclusive);
+ * the engine holds on the last frame there.
+ */
 export function sourceTime(clip: MediaClip, t: Rational): Rational {
-  return add(clip.sourceIn, sub(t, clip.start));
+  if (clip.freeze) return clip.sourceIn;
+  const run = mul(sub(t, clip.start), clip.speed);
+  return clip.reverse ? sub(add(clip.sourceIn, sourceSpan(clip)), run) : add(clip.sourceIn, run);
+}
+
+/** The source file that limits a clip's length, or null for text, images, freezes and adjustment clips. */
+function limitingDuration(p: Project, clip: Clip): Rational | null {
+  if (clip.kind !== 'media' || clip.freeze) return null;
+  const asset = p.assets[clip.assetId];
+  return asset && asset.kind !== 'image' ? asset.duration : null;
+}
+
+/** Timeline time by which a clip's start could still be pulled earlier before its source runs out. Null: no limit. */
+export function headRoom(p: Project, clip: Clip): Rational | null {
+  const total = limitingDuration(p, clip);
+  if (!total || clip.kind !== 'media') return null;
+  const unused = clip.reverse ? sub(total, add(clip.sourceIn, sourceSpan(clip))) : clip.sourceIn;
+  return max(ZERO, div(unused, clip.speed));
+}
+
+/** Timeline time by which a clip's end could still be pushed later before its source runs out. Null: no limit. */
+export function tailRoom(p: Project, clip: Clip): Rational | null {
+  const total = limitingDuration(p, clip);
+  if (!total || clip.kind !== 'media') return null;
+  const unused = clip.reverse ? clip.sourceIn : sub(total, add(clip.sourceIn, sourceSpan(clip)));
+  return max(ZERO, div(unused, clip.speed));
 }
 
 /** True if [start, start+duration) is free on the track, ignoring the given clips. */
@@ -91,14 +125,13 @@ export function trimLimits(p: Project, clipId: Id): { minStart: Rational; maxEnd
   const hit = findClip(p, clipId);
   if (!hit) return null;
   const { track, clip, clipIndex } = hit;
-  const asset = clip.kind === 'media' ? p.assets[clip.assetId] : undefined;
   const prev = track.clips[clipIndex - 1];
   const next = track.clips[clipIndex + 1];
-  // Start can move left until the source runs out or the previous clip is reached.
-  let minStart = clip.kind === 'media' ? max(ZERO, sub(clip.start, clip.sourceIn)) : ZERO;
+  const head = headRoom(p, clip);
+  const tail = tailRoom(p, clip);
+  let minStart = head ? max(ZERO, sub(clip.start, head)) : ZERO;
   if (prev) minStart = max(minStart, clipEnd(prev));
-  // End can move right until the source ends (images have no limit) or the next clip begins.
-  let maxEnd: Rational | null = clip.kind === 'media' && asset && asset.kind !== 'image' ? add(clip.start, sub(asset.duration, clip.sourceIn)) : null;
+  let maxEnd: Rational | null = tail ? add(clipEnd(clip), tail) : null;
   if (next) maxEnd = maxEnd ? min(maxEnd, next.start) : next.start;
   return { minStart, maxEnd: maxEnd ?? add(clipEnd(clip), { n: 86400, d: 1 }) };
 }

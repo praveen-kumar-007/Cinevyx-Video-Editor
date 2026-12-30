@@ -10,7 +10,7 @@ import { IconButton } from './Icon';
 
 const HEADER_W = 104;
 const RULER_H = 26;
-const LANE_H: Record<Track['kind'], number> = { video: 58, audio: 44, text: 34 };
+const LANE_H: Record<Track['kind'], number> = { video: 58, audio: 44, text: 34, fx: 30 };
 const SNAP_PX = 8;
 const MIN_ZOOM = 4;
 const MAX_ZOOM = 400;
@@ -38,12 +38,15 @@ function drawClip(canvas: HTMLCanvasElement, clip: Clip, ui: AssetUi | undefined
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, width, height);
   if (clip.kind !== 'media') return;
-  const sourceIn = toSeconds(clip.sourceIn);
   const gain = clip.volume.v;
+  const rate = toSeconds(clip.speed);
+  const span = toSeconds(clip.duration) * rate;
+  // Source second shown at pixel x of the clip, allowing for speed, reverse and freeze.
+  const srcAt = (x: number): number => (clip.freeze ? toSeconds(clip.sourceIn) : clip.reverse ? toSeconds(clip.sourceIn) + span - (x / zoom) * rate : toSeconds(clip.sourceIn) + (x / zoom) * rate);
   if (kind === 'video' && ui?.sprite) {
     const tw = (ui.spriteTileW * height) / ui.spriteTileH;
     for (let x = Math.floor(from / tw) * tw; x < from + width; x += tw) {
-      const sec = sourceIn + (x + tw / 2) / zoom;
+      const sec = srcAt(x + tw / 2);
       const i = Math.max(0, Math.min(ui.spriteCount - 1, Math.floor(sec / ui.spriteStepSec)));
       c.drawImage(ui.sprite, i * ui.spriteTileW, 0, ui.spriteTileW, ui.spriteTileH, x - from, 0, tw, height);
     }
@@ -52,9 +55,9 @@ function drawClip(canvas: HTMLCanvasElement, clip: Clip, ui: AssetUi | undefined
   } else if (kind === 'audio' && ui?.peaks) {
     const mid = height / 2;
     c.fillStyle = 'rgba(79,209,176,0.85)';
-    const perPx = ui.peaksPerSecond / zoom;
-    for (let x = 0; x < width; x++) {
-      const b0 = Math.floor((sourceIn + (from + x) / zoom) * ui.peaksPerSecond);
+    const perPx = (ui.peaksPerSecond / zoom) * rate;
+    for (let x = 0; x < width && !clip.reverse && !clip.freeze; x++) {
+      const b0 = Math.floor(srcAt(from + x) * ui.peaksPerSecond);
       const b1 = Math.max(b0 + 1, Math.floor(b0 + perPx));
       let peak = 0;
       for (let b = b0; b < b1 && b < ui.peaks.length; b++) if (b >= 0 && ui.peaks[b]! > peak) peak = ui.peaks[b]!;
@@ -95,7 +98,7 @@ const ClipView = memo(function ClipView({ clip, trackKind, name, ui, zoom, view,
     <div
       data-testid="clip"
       data-clip-id={clip.id}
-      className={`cx-clip ${trackKind === 'video' ? 'cx-clip-video' : trackKind === 'audio' ? 'cx-clip-audio' : 'cx-clip-text'} ${selected ? 'cx-clip-selected' : ''} ${invalid ? 'cx-clip-invalid' : ''} ${ui?.status === 'offline' ? 'cx-clip-offline' : ''}`}
+      className={`cx-clip ${trackKind === 'video' ? 'cx-clip-video' : trackKind === 'audio' ? 'cx-clip-audio' : trackKind === 'fx' ? 'cx-clip-fx' : 'cx-clip-text'} ${selected ? 'cx-clip-selected' : ''} ${invalid ? 'cx-clip-invalid' : ''} ${ui?.status === 'offline' ? 'cx-clip-offline' : ''}`}
       style={{ left, width, height, top: 4 }}
       onPointerDown={(e) => onPointerDown(e, clip, 'move')}
     >
@@ -114,6 +117,16 @@ const ClipView = memo(function ClipView({ clip, trackKind, name, ui, zoom, view,
 });
 
 type DragMode = 'move' | 'trim-start' | 'trim-end';
+
+/** Label shown on a clip: its text, its file name with any speed or direction, or "Adjustment". */
+function clipName(clip: Clip, project: Project, adjust: string): string {
+  if (clip.kind === 'text') return clip.text.content.split('\n')[0]!;
+  if (clip.kind === 'adjust') return adjust;
+  const name = project.assets[clip.assetId]?.name ?? '';
+  const rate = toSeconds(clip.speed);
+  const tags = [clip.freeze ? '❄' : '', rate !== 1 ? `${Number(rate.toFixed(2))}x` : '', clip.reverse ? '◀' : ''].filter(Boolean).join(' ');
+  return tags ? `${tags} ${name}` : name;
+}
 
 /** Clip-relative times (seconds) of every keyframe on a clip, without duplicates. */
 function keyTimes(clip: Clip): number[] {
@@ -368,6 +381,9 @@ export function Timeline() {
         <IconButton icon="ripple" label={t('tl.ripple')} testId="ripple" active={ripple} onClick={() => useStore.setState({ ripple: !ripple })} />
         <IconButton icon="marker" label={`${t('tl.marker')} (M)`} testId="marker" onClick={() => controller.addMarker()} />
         <span className="mx-1 h-5 w-px bg-line" />
+        <IconButton icon="freeze" testId="freeze" label={t('tl.freeze')} disabled={empty} onClick={() => controller.freezeFrame()} />
+        <IconButton icon="layers" testId="add-adjust" label={t('tl.addAdjust')} onClick={() => controller.addAdjustment()} />
+        <span className="mx-1 h-5 w-px bg-line" />
         <IconButton icon="film" label={t('tl.addVideo')} onClick={() => controller.addTrack('video')} />
         <IconButton icon="music" label={t('tl.addAudio')} onClick={() => controller.addTrack('audio')} />
         <span className="ml-auto hidden whitespace-nowrap px-2 text-[11px] text-muted xl:inline">{t('tl.hintTrim')}</span>
@@ -430,7 +446,7 @@ export function Timeline() {
                       key={clip.id}
                       clip={clip}
                       trackKind={track.kind}
-                      name={clip.kind === 'text' ? clip.text.content.split('\n')[0]! : (project.assets[clip.assetId]?.name ?? '')}
+                      name={clipName(clip, project, t('tl.adjust'))}
                       ui={clip.kind === 'media' ? assetUi[clip.assetId] : undefined}
                       zoom={zoom}
                       view={view}

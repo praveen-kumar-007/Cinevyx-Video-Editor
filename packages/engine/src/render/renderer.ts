@@ -1,5 +1,5 @@
 import { type FxDef, UNIFORM_FLOATS } from '../fx/lang';
-import { INTERNAL_LAYER } from '../fx/registry';
+import { BLEND_INDEX, INTERNAL_BLEND, INTERNAL_LAYER, INTERNAL_MIX, packParams } from '../fx/registry';
 import type { GpuBackend, RendererBackend, Tex } from './backend';
 import { WebGL2Backend } from './webgl2';
 import { WebGPUBackend, getGpuDevice } from './webgpu';
@@ -35,6 +35,15 @@ export interface LayerDraw {
   place: Placement;
   opacity: number;
   effects: FxPass[];
+  /** Blend mode name; absent or 'normal' for plain layering. */
+  blend?: string;
+}
+
+/** Effects applied to everything drawn so far (an adjustment clip). */
+export interface AdjustDraw {
+  adjust: FxPass[];
+  /** 0 leaves the picture untouched, 1 applies the effects fully. */
+  strength: number;
 }
 
 /** Two layers of one track blended by a transition shader. Either side may be missing (transparent). */
@@ -46,7 +55,7 @@ export interface TransitionDraw {
   b: LayerDraw | null;
 }
 
-export type DrawItem = LayerDraw | TransitionDraw;
+export type DrawItem = LayerDraw | TransitionDraw | AdjustDraw;
 
 /** Placement that fits a picture of the given displayed size inside the canvas, then applies the clip's transform. */
 export function fitPlacement(displayW: number, displayH: number, canvasW: number, canvasH: number, tr: { x: number; y: number; scale: number; rotation: number }): Placement {
@@ -155,10 +164,35 @@ export class Renderer {
     const ch = this.canvas.height;
     this.slot = 0;
     gpu.beginFrame();
-    const acc = gpu.target('acc', cw, ch);
+    // The picture is built up in one of two full-size targets; passes that must read what is
+    // already there (blend modes, adjustment clips) write into the other and the two swap.
+    let acc = gpu.target('acc-0', cw, ch);
+    let spare = gpu.target('acc-1', cw, ch);
+    const swap = () => {
+      const t = acc;
+      acc = spare;
+      spare = t;
+    };
+    const full = (params: Float32Array | null) => this.uniforms(FULL, 1, 0, cw, ch, time, 0, params);
     gpu.clear(acc);
     for (const item of items) {
-      if ('transition' in item) {
+      if ('adjust' in item) {
+        if (item.adjust.length === 0 || item.strength <= 0) continue;
+        let cur = acc;
+        item.adjust.forEach((pass, i) => {
+          const dst = gpu.target(`adj-${i % 2}`, cw, ch);
+          gpu.draw(pass.def, cur, null, full(pass.params), dst, false);
+          cur = dst;
+        });
+        gpu.draw(INTERNAL_MIX, acc, cur, full(packParams(INTERNAL_MIX, { amount: { v: Math.min(1, item.strength) } })), spare, false);
+        swap();
+      } else if (!('transition' in item) && item.blend && item.blend !== 'normal' && BLEND_INDEX[item.blend] !== undefined) {
+        const lay = gpu.target('blend-layer', cw, ch);
+        gpu.clear(lay);
+        this.drawLayer({ ...item, opacity: 1 }, lay, time);
+        gpu.draw(INTERNAL_BLEND, acc, lay, full(packParams(INTERNAL_BLEND, { mode: { v: BLEND_INDEX[item.blend]! }, amount: { v: item.opacity } })), spare, false);
+        swap();
+      } else if ('transition' in item) {
         const ta = gpu.target('tr-a', cw, ch);
         const tb = gpu.target('tr-b', cw, ch);
         gpu.clear(ta);

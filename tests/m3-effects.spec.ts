@@ -195,7 +195,7 @@ test('green screen removes the key colour and shows the layer underneath', async
     const one = (v: number) => ({ v });
     (globalThis as any).mediaClip = (id: string, assetId: string, start: number, duration: number) => ({
       kind: 'media', id, assetId, start: { n: start, d: 1 }, duration: { n: duration, d: 1 }, sourceIn: { n: 0, d: 1 }, linkId: null,
-      transform: { x: one(0), y: one(0), scale: one(1), rotation: one(0), opacity: one(1) }, volume: one(1), effects: [], transitionIn: null,
+      transform: { x: one(0), y: one(0), scale: one(1), rotation: one(0), opacity: one(1) }, volume: one(1), effects: [], transitionIn: null, blend: 'normal', speed: { n: 1, d: 1 }, reverse: false, freeze: false,
     });
   });
   await projectWithClip(page);

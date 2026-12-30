@@ -1,7 +1,7 @@
 import { removeKey, setEase, setValue, shiftKeys, evalAnim, keyAt } from './anim';
-import { type Anim, type AnimProp, type Asset, type Clip, type Ease, type EffectInstance, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
-import { clipEnd, findClip } from './timeline';
-import { type Rational, ZERO, add, clamp, cmp, div, eq, gt, gte, lt, lte, max, min, rat, sub } from './time';
+import { type Anim, type AnimProp, type Asset, type BlendMode, type Clip, type Ease, type EffectInstance, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
+import { clipEnd, findClip, headRoom, sourceSpan, tailRoom } from './timeline';
+import { type Rational, ZERO, add, clamp, cmp, div, eq, frameAt, frameTime, gt, gte, lt, lte, max, min, mul, rat, sub } from './time';
 
 /**
  * Every edit to a project is one of these plain-data commands. `applyCommand` is pure: it
@@ -21,7 +21,8 @@ export type Command =
   | { type: 'trimClip'; clipId: Id; edge: 'start' | 'end'; to: Rational; mode: 'normal' | 'ripple' | 'roll' }
   | { type: 'slipClip'; clipId: Id; delta: Rational }
   | { type: 'slideClip'; clipId: Id; delta: Rational }
-  | { type: 'splitClips'; clipIds: Id[]; at: Rational }
+  /** `newIds` optionally fixes the id of each right-hand piece (keyed by the clip being split), so later commands in a batch can refer to it. */
+  | { type: 'splitClips'; clipIds: Id[]; at: Rational; newIds?: Record<Id, Id> }
   | { type: 'deleteClips'; clipIds: Id[]; ripple: boolean }
   | { type: 'setLink'; clipId: Id; linkId: Id | null }
   /** Sets an animatable property. If it has keyframes (or `key` is true) the value is written as a key at `at`. */
@@ -39,6 +40,9 @@ export type Command =
   /** `fallback` is the value to key when the setting has never been changed (the plug-in default). */
   | { type: 'toggleEffectKey'; clipId: Id; effectId: Id; param: string; at: Rational; fallback: number }
   | { type: 'setTransition'; clipId: Id; transition: { type: string; duration: Rational } | null }
+  /** Changes playback rate (0.1 to 100) and direction. The clip keeps the same source; its length changes and later clips on the track move with it. */
+  | { type: 'setSpeed'; clipId: Id; speed: Rational; reverse?: boolean }
+  | { type: 'setBlend'; clipId: Id; blend: BlendMode }
   | { type: 'addMarker'; marker: Marker }
   | { type: 'updateMarker'; markerId: Id; time?: Rational; label?: string; color?: string }
   | { type: 'removeMarker'; markerId: Id }
@@ -76,8 +80,9 @@ function requireClip(p: Project, clipId: Id) {
 
 function clipFits(p: Project, clip: Clip, track: Track): boolean {
   if (clip.kind === 'text') return track.kind === 'text';
+  if (clip.kind === 'adjust') return track.kind === 'fx';
   const asset: Asset | undefined = p.assets[clip.assetId];
-  if (!asset || track.kind === 'text') return false;
+  if (!asset || track.kind === 'text' || track.kind === 'fx') return false;
   return track.kind === 'audio' ? asset.audio !== null : asset.kind !== 'audio';
 }
 
@@ -104,7 +109,14 @@ function mapAnims(clip: Clip, fn: (a: Anim) => Anim): Clip {
  */
 function cutHead(clip: Clip, d: Rational): Clip {
   const moved = mapAnims({ ...clip, start: add(clip.start, d), duration: sub(clip.duration, d) }, (a) => shiftKeys(a, d));
-  return moved.kind === 'media' ? { ...moved, sourceIn: add(moved.sourceIn, d) } : moved;
+  // A reversed clip plays the end of its source first, so cutting its head leaves the in-point alone.
+  return moved.kind === 'media' && !moved.reverse && !moved.freeze ? { ...moved, sourceIn: add(moved.sourceIn, mul(d, moved.speed)) } : moved;
+}
+
+/** Removes `d` from the end of a clip (or restores it when negative). Only a reversed clip's in-point moves. */
+function cutTail(clip: Clip, d: Rational): Clip {
+  const shorter = { ...clip, duration: sub(clip.duration, d) };
+  return shorter.kind === 'media' && shorter.reverse && !shorter.freeze ? { ...shorter, sourceIn: add(shorter.sourceIn, mul(d, shorter.speed)) } : shorter;
 }
 
 const sourceInOf = (clip: Clip): Rational => (clip.kind === 'media' ? clip.sourceIn : ZERO);
@@ -118,7 +130,7 @@ function carve(clips: readonly Clip[], start: Rational, end: Rational): Clip[] {
       out.push(c);
       continue;
     }
-    if (lt(c.start, start)) out.push({ ...c, duration: sub(start, c.start) });
+    if (lt(c.start, start)) out.push(cutTail(c, sub(cEnd, start)));
     if (gt(cEnd, end)) {
       // If both sides survive, the right side is a new clip.
       const keepsHead = !lt(c.start, start);
@@ -183,15 +195,15 @@ function moveClips(p: Project, moves: { clipId: Id; trackId: Id; start: Rational
 
 function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, mode: 'normal' | 'ripple' | 'roll'): Project {
   const { track, clip, clipIndex } = requireClip(p, clipId);
-  const asset = clip.kind === 'media' ? p.assets[clip.assetId] : undefined;
   const minDur = minClipDuration(p);
   const prev = track.clips[clipIndex - 1];
   const next = track.clips[clipIndex + 1];
   const end = clipEnd(clip);
-  // How far the source allows each edge to go (text and images are unlimited).
-  const limited = clip.kind === 'media' && !!asset && asset.kind !== 'image';
-  const sourceMinStart = limited ? max(ZERO, sub(clip.start, clip.sourceIn)) : ZERO;
-  const sourceMaxEnd = limited ? add(clip.start, sub(asset!.duration, sourceInOf(clip))) : null;
+  // How far the source allows each edge to go (text, images and freezes are unlimited).
+  const head = headRoom(p, clip);
+  const tail = tailRoom(p, clip);
+  const sourceMinStart = head ? max(ZERO, sub(clip.start, head)) : ZERO;
+  const sourceMaxEnd = tail ? add(end, tail) : null;
   const replace = (clips: Clip[]) => mapTrack(p, track.id, (t) => ({ ...t, clips: clips.sort(byStart) }));
   const others = track.clips.filter((c) => c.id !== clip.id);
 
@@ -199,22 +211,22 @@ function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, m
     let hi = sourceMaxEnd;
     if (mode === 'roll' && next && eq(next.start, end)) {
       // Roll: the cut between this clip and the next moves; total length stays the same.
-      const nextAsset = next.kind === 'media' ? p.assets[next.assetId] : undefined;
-      const nextLimitLeft = next.kind === 'media' && nextAsset?.kind !== 'image' ? sub(next.start, next.sourceIn) : ZERO;
+      const nextHead = headRoom(p, next);
+      const nextLimitLeft = nextHead ? sub(next.start, nextHead) : ZERO;
       const lo = max(add(clip.start, minDur), nextLimitLeft);
       const rollHi = sub(clipEnd(next), minDur);
       const newEnd = clamp(to, lo, hi ? min(hi, rollHi) : rollHi);
       const d = sub(newEnd, end);
       return replace([
         ...others.filter((c) => c.id !== next.id),
-        { ...clip, duration: sub(newEnd, clip.start) },
+        cutTail(clip, sub(end, newEnd)),
         cutHead(next, d),
       ]);
     }
     if (mode !== 'ripple' && next) hi = hi ? min(hi, next.start) : next.start;
     const lo = add(clip.start, minDur);
     const newEnd = hi ? clamp(to, lo, max(lo, hi)) : max(to, lo);
-    const trimmed = { ...clip, duration: sub(newEnd, clip.start) };
+    const trimmed = cutTail(clip, sub(end, newEnd));
     if (mode === 'ripple') return replace([...shiftFrom(others, end, sub(newEnd, end)), trimmed]);
     return replace([...others, trimmed]);
   }
@@ -225,7 +237,7 @@ function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, m
   }
   if (mode === 'ripple') {
     // The clip stays where it is; its head is cut or restored and everything after closes up.
-    const lowest = limited ? sub(ZERO, sourceInOf(clip)) : sub(ZERO, clip.start);
+    const lowest = head ? sub(ZERO, head) : sub(ZERO, clip.start);
     const d = clamp(sub(to, clip.start), lowest, sub(clip.duration, minDur));
     // cutHead moves the start; ripple keeps the clip in place, so move it back.
     const trimmed = { ...cutHead(clip, d), start: clip.start };
@@ -243,7 +255,7 @@ function slipClip(p: Project, clipId: Id, delta: Rational): Project {
   if (clip.kind !== 'media') return p;
   const asset = p.assets[clip.assetId];
   if (!asset || asset.kind === 'image') return p;
-  const sourceIn = clamp(add(clip.sourceIn, delta), ZERO, max(ZERO, sub(asset.duration, clip.duration)));
+  const sourceIn = clamp(add(clip.sourceIn, delta), ZERO, max(ZERO, sub(asset.duration, sourceSpan(clip))));
   return mapTrack(p, track.id, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === clipId ? { ...c, sourceIn } : c)) }));
 }
 
@@ -255,14 +267,8 @@ function slideClip(p: Project, clipId: Id, delta: Rational): Project {
   const next = track.clips[clipIndex + 1];
   const prevTouches = !!prev && eq(clipEnd(prev), clip.start);
   const nextTouches = !!next && eq(next.start, end);
-  const remaining = (c: Clip): Rational | null => {
-    const a = c.kind === 'media' ? p.assets[c.assetId] : undefined;
-    return c.kind === 'media' && a && a.kind !== 'image' ? sub(a.duration, add(c.sourceIn, c.duration)) : null;
-  };
-  const headroom = (c: Clip): Rational | null => {
-    const a = c.kind === 'media' ? p.assets[c.assetId] : undefined;
-    return c.kind === 'media' && a && a.kind !== 'image' ? c.sourceIn : null;
-  };
+  const remaining = (c: Clip): Rational | null => tailRoom(p, c);
+  const headroom = (c: Clip): Rational | null => headRoom(p, c);
   // Furthest right: the next clip must keep one frame, and a touching previous clip needs source to extend.
   let maxRight = next ? (nextTouches ? sub(next.duration, minDur) : sub(next.start, end)) : null;
   if (prevTouches) {
@@ -279,7 +285,7 @@ function slideClip(p: Project, clipId: Id, delta: Rational): Project {
   if (eq(d, ZERO)) return p;
   const clips = track.clips.map((c) => {
     if (c.id === clip.id) return { ...c, start: add(c.start, d) };
-    if (prevTouches && c.id === prev!.id) return { ...c, duration: add(c.duration, d) };
+    if (prevTouches && c.id === prev!.id) return cutTail(c, sub(ZERO, d));
     if (nextTouches && c.id === next!.id) return cutHead(c, d);
     return c;
   });
@@ -290,7 +296,7 @@ function slideClip(p: Project, clipId: Id, delta: Rational): Project {
   });
 }
 
-function splitClips(p: Project, clipIds: Id[], at: Rational): Project {
+function splitClips(p: Project, clipIds: Id[], at: Rational, newIds: Record<Id, Id> = {}): Project {
   // Right-hand pieces of linked clips stay linked to each other under a new link id.
   const newLinks = new Map<Id, Id>();
   for (const id of clipIds) {
@@ -304,10 +310,10 @@ function splitClips(p: Project, clipIds: Id[], at: Rational): Project {
       if (!newLinks.has(linkId)) newLinks.set(linkId, newId('l'));
       linkId = newLinks.get(linkId)!;
     }
-    const right: Clip = { ...cutHead(clip, cut), id: newId('c'), linkId, transitionIn: null, effects: cutHead(clip, cut).effects.map((e) => ({ ...e, id: newId('e') })) };
+    const right: Clip = { ...cutHead(clip, cut), id: newIds[clip.id] ?? newId('c'), linkId, transitionIn: null, effects: cutHead(clip, cut).effects.map((e) => ({ ...e, id: newId('e') })) };
     p = mapTrack(p, track.id, (t) => ({
       ...t,
-      clips: [...t.clips.map((c) => (c.id === clip.id ? { ...c, duration: cut } : c)), right].sort(byStart),
+      clips: [...t.clips.map((c) => (c.id === clip.id ? cutTail(c, sub(c.duration, cut)) : c)), right].sort(byStart),
     }));
   }
   return p;
@@ -334,6 +340,23 @@ function deleteClips(p: Project, clipIds: Id[], ripple: boolean): Project {
 function updateClip(p: Project, clipId: Id, fn: (c: Clip) => Clip): Project {
   const { track } = requireClip(p, clipId);
   return mapTrack(p, track.id, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === clipId ? fn(c) : c)) }));
+}
+
+function setSpeed(p: Project, clipId: Id, speed: Rational, reverse: boolean | undefined): Project {
+  const { track, clip } = requireClip(p, clipId);
+  if (clip.kind !== 'media' || clip.freeze) return p;
+  if (lt(speed, rat(1, 10)) || gt(speed, rat(100))) throw new EditError('invalid', 'Speed must be between 0.1x and 100x');
+  const span = sourceSpan(clip);
+  // Whole frames only, rounded down so the clip never reads past the source it had.
+  const frames = Math.max(1, frameAt(div(span, speed), p.frameRate));
+  const duration = frameTime(frames, p.frameRate);
+  const scale = div(clip.speed, speed);
+  // Keyframes stay on the same pictures: their times stretch with the clip.
+  const retimed = mapAnims(clip, (a) => (a.keys ? { v: a.v, keys: a.keys.map((k) => ({ ...k, t: mul(k.t, scale) })) } : a));
+  const next: Clip = { ...retimed, kind: 'media', speed, reverse: reverse ?? clip.reverse, duration } as Clip;
+  const shift = sub(duration, clip.duration);
+  const end = clipEnd(clip);
+  return mapTrack(p, track.id, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === clipId ? next : gte(c.start, end) ? { ...c, start: add(c.start, shift) } : c)) }));
 }
 
 function updateEffect(p: Project, clipId: Id, effectId: Id, fn: (e: EffectInstance, c: Clip) => EffectInstance): Project {
@@ -386,7 +409,7 @@ export function applyCommand(p: Project, cmd: Command): Project {
     case 'slideClip':
       return slideClip(p, cmd.clipId, cmd.delta);
     case 'splitClips':
-      return splitClips(p, cmd.clipIds, cmd.at);
+      return splitClips(p, cmd.clipIds, cmd.at, cmd.newIds);
     case 'deleteClips':
       return deleteClips(p, cmd.clipIds, cmd.ripple);
     case 'setLink':
@@ -440,6 +463,10 @@ export function applyCommand(p: Project, cmd: Command): Project {
         const rel = sub(cmd.at, c.start);
         return { ...e, values: { ...e.values, [cmd.param]: keyAt(a, rel) ? removeKey(a, rel) : setValue(a, evalAnim(a, rel), rel, true) } };
       });
+    case 'setSpeed':
+      return setSpeed(p, cmd.clipId, cmd.speed, cmd.reverse);
+    case 'setBlend':
+      return updateClip(p, cmd.clipId, (c) => ({ ...c, blend: cmd.blend }));
     case 'setTransition': {
       if (cmd.transition && lte(cmd.transition.duration, ZERO)) throw new EditError('invalid', 'A transition needs a length');
       return updateClip(p, cmd.clipId, (c) => ({ ...c, transitionIn: cmd.transition }));

@@ -1,4 +1,4 @@
-import { type AnimProp, type Clip, type Command, type EffectInstance, type Rational, type TextClip, type TextProps, clamp, clipEnd, div, evalAnim, findClip, hasKeys, keyAt, rat, sub, toSeconds, toTimecode } from '@cinevyx/core';
+import { type AnimProp, BLEND_MODES, type BlendMode, type Clip, type Command, type EffectInstance, type MediaClip, type Rational, type TextClip, type TextProps, clamp, clipEnd, div, evalAnim, findClip, hasKeys, keyAt, rat, sub, toSeconds, toTimecode } from '@cinevyx/core';
 import { FONT_FAMILIES, type ParamDef } from '@cinevyx/engine';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { controller } from '../controller';
@@ -374,6 +374,50 @@ function FxStack({ clip }: { clip: Clip }) {
   );
 }
 
+const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
+
+/** Speed, direction and blend mode of a picture or sound clip. */
+function SpeedSettings({ clip }: { clip: MediaClip }) {
+  const t = useT();
+  const rate = toSeconds(clip.speed);
+  const [drag, setDrag] = useState<number | null>(null);
+  useEffect(() => setDrag(null), [clip.speed]);
+  // The slider is logarithmic: equal distances for halving and doubling.
+  const toRational = (x: number): Rational => rat(Math.max(10, Math.min(10000, Math.round(x * 100))), 100);
+  const shown = drag ?? rate;
+  return (
+    <div className="flex flex-col gap-2" data-testid="speed-settings">
+      <h3 className="cx-panel-title">{t('insp.speed')}</h3>
+      <Field label={`${t('insp.speed')} · ${Number(shown.toFixed(2))}x`}>
+        <input
+          type="range"
+          className="cx-range"
+          data-testid="speed-slider"
+          min={Math.log(0.1)}
+          max={Math.log(100)}
+          step={0.01}
+          value={Math.log(shown)}
+          onChange={(e) => setDrag(Math.exp(Number(e.target.value)))}
+          onPointerUp={() => drag !== null && controller.setSpeed(clip.id, toRational(drag))}
+          onKeyUp={() => drag !== null && controller.setSpeed(clip.id, toRational(drag))}
+        />
+      </Field>
+      <div className="grid grid-cols-6 gap-1">
+        {SPEEDS.map((s) => (
+          <button key={s} type="button" data-testid={`speed-${s}`} className={`cx-chip px-0 ${Math.abs(rate - s) < 0.001 ? 'cx-chip-on' : ''}`} onClick={() => controller.setSpeed(clip.id, toRational(s))}>
+            {s}x
+          </button>
+        ))}
+      </div>
+      <label className="flex items-center gap-2 text-xs text-text">
+        <input type="checkbox" data-testid="reverse" className="h-4 w-4 accent-accent" checked={clip.reverse} onChange={(e) => controller.setSpeed(clip.id, clip.speed, e.target.checked)} />
+        {t('insp.reverse')}
+      </label>
+      {clip.reverse && <p className="text-[11px] text-muted">{t('insp.reverseNote')}</p>}
+    </div>
+  );
+}
+
 function ClipSettings() {
   const t = useT();
   const project = useProject()!;
@@ -384,7 +428,8 @@ function ClipSettings() {
   const visual = hits.find((h) => h.track.kind !== 'audio');
   const audible = hits.filter((h) => h.track.kind === 'audio');
   const first = hits[0]!.clip;
-  const title = first.kind === 'text' ? first.text.content.split('\n')[0] : project.assets[first.assetId]?.name;
+  const title = first.kind === 'text' ? first.text.content.split('\n')[0] : first.kind === 'adjust' ? t('tl.adjust') : project.assets[first.assetId]?.name;
+  const speedClip = hits.map((h) => h.clip).find((c): c is MediaClip => c.kind === 'media' && !c.freeze && project.assets[c.assetId]?.kind !== 'image');
   return (
     <div className="flex flex-col gap-4" data-testid="clip-settings">
       <div>
@@ -399,7 +444,18 @@ function ClipSettings() {
       </div>
       {visual?.clip.kind === 'text' && <TextSettings clip={visual.clip} />}
       {visual && <FxStack clip={visual.clip} />}
-      {visual && (
+      {visual?.clip.kind === 'adjust' && <PropSlider clip={visual.clip} prop="opacity" label={t('insp.strength')} min={0} max={100} step={1} scale={100} show={pct} />}
+      {speedClip && <SpeedSettings clip={speedClip} />}
+      {visual && visual.clip.kind !== 'adjust' && (
+        <Field label={t('insp.blend')}>
+          <select data-testid="blend" className="cx-select" value={visual.clip.blend} onChange={(e) => controller.edit({ type: 'setBlend', clipId: visual.clip.id, blend: e.target.value as BlendMode }, 'history.blend')}>
+            {BLEND_MODES.map((m) => (
+              <option key={m} value={m}>{t(`blend.${m}`)}</option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {visual && visual.clip.kind !== 'adjust' && (
         <div className="flex flex-col gap-2">
           <h3 className="cx-panel-title">{t('insp.transform')}</h3>
           <PropSlider clip={visual.clip} prop="x" label={t('insp.x')} min={-100} max={100} step={0.5} scale={100} show={(v) => `${Math.round(v * 100)}`} />
