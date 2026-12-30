@@ -2,13 +2,13 @@ import { type ChildProcess, spawn } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Browser, type ElectronApplication, type Page, _electron, chromium, expect, test } from '@playwright/test';
-import { brightness, exportToDisk, ffprobe, meanDiff, media, openBytes, outDir, snapshot } from './helpers';
+import { addToTimeline, app, brightness, exportToDisk, ffmpegFrame, ffprobe, importMedia, meanDiff, media, newProject, outDir, snapshot } from './helpers';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** Set CINEVYX_EXE to the installed or unpacked .exe to test the packaged app instead of the source tree. */
 const packagedExe = process.env.CINEVYX_EXE;
 
-let app: ElectronApplication | null = null;
+let electronApp: ElectronApplication | null = null;
 let child: ChildProcess | null = null;
 let browser: Browser | null = null;
 let page: Page;
@@ -31,14 +31,22 @@ test.beforeAll(async () => {
       .toBeGreaterThan(0);
     page = browser!.contexts()[0]!.pages()[0]!;
   } else {
-    app = await _electron.launch({ args: [join(root, 'apps', 'desktop')], cwd: join(root, 'apps', 'desktop') });
-    page = await app.firstWindow();
+    electronApp = await _electron.launch({ args: [join(root, 'apps', 'desktop')], cwd: join(root, 'apps', 'desktop') });
+    page = await electronApp.firstWindow();
   }
-  await expect(page.getByTestId('backend')).not.toHaveText('-', { timeout: 60_000 });
+  await expect(page.getByTestId('home')).toBeVisible({ timeout: 60_000 });
 });
 
+async function projectWithClip(page: Page): Promise<void> {
+  await expect(page.getByTestId('home')).toBeVisible({ timeout: 60_000 });
+  await newProject(page, `Shell test ${Date.now()}`);
+  const [id] = await importMedia(page, [media('landscape-720p30.mp4')]);
+  await addToTimeline(page, id!);
+}
+
+
 test.afterAll(async () => {
-  await app?.close();
+  await electronApp?.close();
   await browser?.close().catch(() => undefined);
   child?.kill();
 });
@@ -46,23 +54,27 @@ test.afterAll(async () => {
 test('Windows app starts isolated, with GPU rendering, on-disk SQLite and native helpers', async () => {
   expect(await page.evaluate(() => location.protocol)).toBe('app:');
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
-  await expect(page.getByTestId('backend')).toHaveText(/WebGPU|WebGL2/);
-  await expect(page.getByTestId('db')).toContainText('saved on device', { timeout: 20_000 });
-  await expect(page.getByTestId('device-panel')).toContainText('Available');
+  const s = await app(page, ({ useStore }) => {
+    const st = useStore.getState();
+    return { backend: st.backend, db: st.dbPersistent, native: st.caps.nativeExport, gpu: st.caps.gpuName, encode: st.caps.encode };
+  });
+  console.log('device:', JSON.stringify(s));
+  expect(['webgpu', 'webgl2']).toContain(s.backend);
+  expect(s.db).toBe(true);
+  expect(s.native).toBe(true);
   expect(await page.evaluate(() => typeof (globalThis as any).showSaveFilePicker)).toBe('function');
-  console.log('device panel:', (await page.getByTestId('device-panel').textContent())?.replace(/\s+/g, ' '));
 });
 
-test('Windows app decodes, previews and exports; native FFprobe accepts the result', async () => {
-  await openBytes(page, media('landscape-720p30.mp4'));
-  const before = await snapshot(page, 2, 1);
+test('Windows app edits, previews and exports; native FFprobe accepts the result', async () => {
+  await projectWithClip(page);
+  const before = await snapshot(page, 2);
   expect(brightness(before)).toBeGreaterThan(20);
 
   await page.getByTestId('play').click();
   await expect.poll(() => page.getByTestId('timecode').textContent(), { timeout: 10_000 }).toMatch(/00:00:0[1-4]/);
   await page.getByTestId('play').click();
 
-  const path = await exportToDisk(page, 'mp4-avc', null, 'export-windows.mp4');
+  const path = await exportToDisk(page, 'mp4-avc', 720, 'export-windows.mp4');
   const v = ffprobe(path).streams.find((s) => s.codec_type === 'video')!;
   expect(v.codec_name).toBe('h264');
   expect(Number(v.nb_read_frames)).toBe(150);
@@ -74,8 +86,7 @@ test('Windows app decodes, previews and exports; native FFprobe accepts the resu
   expect(native.streams.find((s: { type: string }) => s.type === 'video')).toMatchObject({ codec: 'h264', width: 1280, height: 720, frames: 150 });
   expect(native.streams.some((s: { type: string; codec: string }) => s.type === 'audio' && s.codec === 'aac')).toBe(true);
 
-  await openBytes(page, path);
-  expect(meanDiff(before, await snapshot(page, 2, 1))).toBeLessThan(8);
+  expect(meanDiff(before, ffmpegFrame(path, 2, 320, 180))).toBeLessThan(8);
   await page.screenshot({ path: join(outDir, packagedExe ? 'windows-packaged.png' : 'windows-app.png') });
 });
 

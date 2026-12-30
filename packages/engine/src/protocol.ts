@@ -1,9 +1,11 @@
-import type { Rational } from '@cinevyx/core';
+import type { Id, Project, Rational } from '@cinevyx/core';
 import type { RendererBackend } from './render/renderer';
 
+/** What the engine learns about a file when it is imported. */
 export interface MediaInfo {
   name: string;
   sizeBytes: number;
+  kind: 'video' | 'audio' | 'image';
   container: string;
   duration: Rational;
   video: {
@@ -24,7 +26,6 @@ export interface ExportSettings {
   videoCodec: VideoCodecChoice;
   width: number;
   height: number;
-  frameRate: Rational;
   /** Video bitrate in bits per second. */
   videoBitrate: number;
   audioBitrate: number;
@@ -44,28 +45,37 @@ export interface Snapshot {
   height: number;
   /** RGBA, top row first. */
   pixels: ArrayBuffer;
-  /** Timestamp of the source frame that was drawn, in microseconds. */
-  frameTimeUs: number;
+}
+
+export interface Waveform {
+  /** Peak level (0 to 1) per bucket. */
+  peaks: Float32Array;
+  bucketsPerSecond: number;
 }
 
 /** Requests that get exactly one reply. */
 export type EngineCall =
   | { type: 'init'; canvas: OffscreenCanvas; prefer?: RendererBackend }
-  | { type: 'open'; file: File }
-  | { type: 'close' }
+  | { type: 'addAsset'; assetId: Id; file: File }
+  | { type: 'removeAsset'; assetId: Id }
   | { type: 'snapshot'; t: Rational; maxWidth: number }
+  | { type: 'thumbnails'; assetId: Id; times: number[]; height: number }
+  | { type: 'waveform'; assetId: Id; bucketsPerSecond: number }
   | { type: 'export'; settings: ExportSettings; handle: FileSystemFileHandle };
 
 export interface EngineReplies {
   init: { backend: RendererBackend };
-  open: MediaInfo;
-  close: null;
+  addAsset: MediaInfo;
+  removeAsset: null;
   snapshot: Snapshot;
+  thumbnails: ImageBitmap[];
+  waveform: Waveform;
   export: ExportResult;
 }
 
 /** One-way commands. */
 export type EngineCommand =
+  | { type: 'setProject'; project: Project }
   | { type: 'seek'; t: Rational }
   | { type: 'play'; playId: number; from: Rational; anchorEpochMs: number }
   | { type: 'anchor'; playId: number; anchorEpochMs: number }
@@ -85,8 +95,12 @@ export type FromWorker =
 
 /** Error with a stable code the interface can translate. */
 export class EngineError extends Error {
-  constructor(readonly code: 'unsupported-format' | 'no-video' | 'cannot-decode' | 'cannot-encode' | 'cancelled' | 'no-media' | 'internal', message: string) {
+  constructor(readonly code: 'unsupported-format' | 'no-video' | 'cannot-decode' | 'cannot-encode' | 'cancelled' | 'no-media' | 'empty-timeline' | 'internal', message: string) {
     super(message);
     this.name = 'EngineError';
   }
 }
+
+/** All audio is mixed at this rate and channel count, for preview and export alike. */
+export const MIX_RATE = 48000;
+export const MIX_CHANNELS = 2;

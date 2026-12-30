@@ -13,26 +13,35 @@ export function frameRateToRational(fps: number): Rational {
   return rat(Math.max(1, Math.round(fps * 1000)), 1000);
 }
 
-/** One opened media file. Reads are streamed from the Blob; nothing is loaded whole. */
+const IMAGE_TYPES = /^image\/(png|jpeg|webp|gif|avif|bmp)$/;
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
+
+/** One imported file. Video and audio are streamed from the Blob; nothing is loaded whole. */
 export class MediaReader {
   private constructor(
-    private readonly input: Input,
+    private readonly input: Input | null,
     readonly info: MediaInfo,
     readonly videoTrack: InputVideoTrack | null,
     readonly audioTrack: InputAudioTrack | null,
+    /** Decoded picture for image assets. */
+    readonly image: ImageBitmap | null,
   ) {}
 
   static async open(file: File): Promise<MediaReader> {
+    if (IMAGE_TYPES.test(file.type) || (!file.type && IMAGE_EXT.test(file.name))) return MediaReader.openImage(file);
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
     try {
       if (!(await input.canRead())) throw new EngineError('unsupported-format', `Unrecognised file format: ${file.name}`);
       const format = await input.getFormat();
-      let videoTrack = await input.getPrimaryVideoTrack();
+      const videoTrack = await input.getPrimaryVideoTrack();
       let audioTrack = await input.getPrimaryAudioTrack();
       if (videoTrack && !(await videoTrack.canDecode())) {
         throw new EngineError('cannot-decode', `This device cannot decode ${(await videoTrack.getCodec()) ?? 'this video codec'}`);
       }
-      if (audioTrack && !(await audioTrack.canDecode())) audioTrack = null;
+      if (audioTrack && !(await audioTrack.canDecode())) {
+        if (!videoTrack) throw new EngineError('cannot-decode', `This device cannot decode ${(await audioTrack.getCodec()) ?? 'this audio codec'}`);
+        audioTrack = null;
+      }
       if (!videoTrack && !audioTrack) throw new EngineError('no-video', 'No playable video or audio track');
       const duration = await input.computeDuration();
       let video: MediaInfo['video'] = null;
@@ -45,12 +54,11 @@ export class MediaReader {
           rotation: await videoTrack.getRotation(),
           frameRate: frameRateToRational(metrics.bestGuessFrameRate),
         };
-      } else {
-        videoTrack = null;
       }
       const info: MediaInfo = {
         name: file.name,
         sizeBytes: file.size,
+        kind: videoTrack ? 'video' : 'audio',
         container: format.name,
         duration: fromSeconds(duration),
         video,
@@ -58,11 +66,30 @@ export class MediaReader {
           ? { codec: (await audioTrack.getCodec()) ?? 'unknown', sampleRate: await audioTrack.getSampleRate(), channels: await audioTrack.getNumberOfChannels() }
           : null,
       };
-      return new MediaReader(input, info, videoTrack, audioTrack);
+      return new MediaReader(input, info, videoTrack, audioTrack, null);
     } catch (err) {
       input.dispose();
       throw err;
     }
+  }
+
+  private static async openImage(file: File): Promise<MediaReader> {
+    let image: ImageBitmap;
+    try {
+      image = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      throw new EngineError('unsupported-format', `Cannot read image: ${file.name}`);
+    }
+    const info: MediaInfo = {
+      name: file.name,
+      sizeBytes: file.size,
+      kind: 'image',
+      container: file.type || 'image',
+      duration: rat(5),
+      video: { codec: 'image', width: image.width, height: image.height, rotation: 0, frameRate: rat(30) },
+      audio: null,
+    };
+    return new MediaReader(null, info, null, null, image);
   }
 
   videoSink(): VideoSampleSink {
@@ -75,6 +102,7 @@ export class MediaReader {
   }
 
   dispose(): void {
-    this.input.dispose();
+    this.input?.dispose();
+    this.image?.close();
   }
 }

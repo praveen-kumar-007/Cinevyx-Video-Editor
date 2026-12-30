@@ -1,35 +1,73 @@
-import { type Rational, ZERO, add, frameTime, rat, toSeconds } from '@cinevyx/core';
-import { EngineClient, EngineError, type ExportSettings, type RendererBackend, type Snapshot } from '@cinevyx/engine';
-import { type ExportTarget, findProblems, getPlatform } from '@cinevyx/platform';
-import { type Lang, isMessageKey } from './i18n';
-import { type AppError, useStore } from './store';
+import {
+  type Asset, type Clip, type Command, EditError, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
+  clipEnd, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, lt, max, mul, newId, parseProject,
+  projectDuration, rat, redo, serializeProject, snapToFrame, toSeconds, undo, withLinked,
+} from '@cinevyx/core';
+import { EngineClient, EngineError, type ExportSettings, type MediaInfo, type RendererBackend, type Snapshot } from '@cinevyx/engine';
+import { type DbClient, type ExportTarget, findProblems, getPlatform } from '@cinevyx/platform';
+import { type Lang, type MessageKey, isMessageKey } from './i18n';
+import { type AssetUi, type Notice, type ProjectSummary, selectProject, useStore } from './store';
 
 export interface ExportChoice {
-  /** Length of the output's short side in pixels ("1080" means 1080p), or null to keep the clip's size. */
+  /** Length of the output's short side in pixels ("1080" means 1080p), or null for the canvas size. */
   shortSide: number | null;
   format: 'mp4-avc' | 'webm-vp9';
+  /** Multiplier on the default bitrate: 1 is standard, 1.5 is high. */
+  quality: number;
 }
 
 const even = (x: number) => Math.max(2, Math.round(x / 2) * 2);
+const IMAGE_SECONDS = 5;
 
-function toAppError(err: unknown): AppError {
+function toNotice(err: unknown): Notice {
   if (err instanceof EngineError) {
     const key = `error.${err.code}`;
-    if (isMessageKey(key)) return { key };
+    if (isMessageKey(key)) return { kind: 'error', key };
   }
-  return { key: 'error.generic', vars: { msg: err instanceof Error ? err.message : String(err) } };
+  if (err instanceof EditError) {
+    const key = `edit.${err.code}`;
+    if (isMessageKey(key)) return { kind: 'error', key };
+  }
+  if (err instanceof ProjectFormatError) {
+    const key = `error.project-${err.code}`;
+    if (isMessageKey(key)) return { kind: 'error', key };
+  }
+  return { kind: 'error', key: 'error.generic', vars: { msg: err instanceof Error ? err.message : String(err) } };
+}
+
+const emptyAssetUi = (status: AssetUi['status']): AssetUi => ({
+  sprite: null, spriteCount: 0, spriteStepSec: 1, spriteTileW: 0, spriteTileH: 0, posterUrl: null, peaks: null, peaksPerSecond: 50, status,
+});
+
+async function mediaDir(): Promise<FileSystemDirectoryHandle> {
+  const root = await navigator.storage.getDirectory();
+  return root.getDirectoryHandle('media', { create: true });
 }
 
 /**
- * Owns the engine and platform. Components call these methods and read the store;
- * they never talk to the engine or platform directly.
+ * Owns the engine, platform and database. Components call these methods and read the store;
+ * every change to the project goes through `edit`, which records it for undo.
  */
 class Controller {
   readonly canvas = document.createElement('canvas');
   private engine: EngineClient | null = null;
+  private db: DbClient | null = null;
   private started = false;
   private readonly platform = getPlatform();
   private readonly set = useStore.setState;
+  private saveTimer: ReturnType<typeof setTimeout> | null = null;
+  private draftBase: Project | null = null;
+  private draftFrame = 0;
+
+  private get state() {
+    return useStore.getState();
+  }
+
+  get project(): Project | null {
+    return this.state.history?.present ?? null;
+  }
+
+  // ---------------------------------------------------------------- start-up
 
   async start(): Promise<void> {
     if (this.started) return;
@@ -46,29 +84,35 @@ class Controller {
           {
             onTime: (time) => this.set({ time }),
             onPlayingChange: (playing) => this.set({ playing }),
-            onError: (message) => this.set({ error: { key: 'error.generic', vars: { msg: message } } }),
+            onError: (message) => this.notify({ kind: 'error', key: 'error.generic', vars: { msg: message } }),
           },
           prefer === 'webgl2' || prefer === 'webgpu' ? prefer : undefined,
         );
         const { backend } = await this.engine.ready;
         this.set({ backend });
       }
-      void this.refreshDb();
+      try {
+        this.db = await this.platform.openDb();
+        this.set({ dbPersistent: this.db.persistent });
+        await this.refreshProjects();
+      } catch (err) {
+        console.warn('[db] unavailable:', err);
+        this.set({ dbPersistent: false });
+      }
     } catch (err) {
-      this.set({ error: toAppError(err) });
+      this.notify(toNotice(err));
     } finally {
       this.set({ booting: false });
     }
+    window.addEventListener('pagehide', () => void this.saveNow());
   }
 
-  private async refreshDb(): Promise<void> {
-    try {
-      const db = await this.platform.openDb();
-      const rows = await db.exec('SELECT COUNT(*) AS n FROM exports');
-      this.set({ db: { persistent: db.persistent, version: db.sqliteVersion, exportCount: Number(rows[0]?.['n'] ?? 0) } });
-    } catch (err) {
-      console.warn('[db] unavailable:', err);
-    }
+  notify(notice: Notice | null): void {
+    this.set({ notice });
+  }
+
+  info(key: MessageKey, vars?: Record<string, string | number>): void {
+    this.set({ notice: { kind: 'info', key, vars } });
   }
 
   setLang(lang: Lang): void {
@@ -81,27 +125,398 @@ class Controller {
     this.set({ lang });
   }
 
-  dismissError(): void {
-    this.set({ error: null });
+  // ---------------------------------------------------------------- projects
+
+  async refreshProjects(): Promise<void> {
+    if (!this.db) return;
+    const rows = await this.db.exec('SELECT id, name, doc, updated_at FROM projects ORDER BY updated_at DESC');
+    const projects: ProjectSummary[] = [];
+    for (const r of rows) {
+      try {
+        const p = parseProject(String(r['doc']));
+        projects.push({ id: p.id, name: p.name, updatedAt: Number(r['updated_at']), width: p.canvas.width, height: p.canvas.height, durationSec: toSeconds(projectDuration(p)) });
+      } catch {
+        /* unreadable row: leave it out of the list rather than fail the whole screen */
+      }
+    }
+    this.set({ projects });
   }
 
-  async pickAndOpen(): Promise<void> {
-    const files = await this.platform.pickMediaFiles();
-    if (files[0]) await this.openFile(files[0]);
+  async newProject(name: string, canvas: { width: number; height: number }): Promise<void> {
+    const project = createProject(name, canvas);
+    if (this.db) {
+      const now = Date.now();
+      await this.db.exec('INSERT INTO projects (id, name, format_version, doc, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)', [
+        project.id, project.name, project.formatVersion, serializeProject(project), now, now,
+      ]);
+    }
+    await this.enterProject(project);
   }
 
-  async openFile(file: File): Promise<void> {
-    if (!this.engine) return;
-    this.set({ loadingMedia: true, error: null, exportState: { phase: 'idle' } });
+  async openProject(id: Id): Promise<void> {
+    if (!this.db) return;
     try {
-      const media = await this.engine.open(file);
-      this.set({ media, time: ZERO, playing: false });
+      const rows = await this.db.exec('SELECT doc FROM projects WHERE id = ?', [id]);
+      if (!rows[0]) return;
+      const doc = String(rows[0]['doc']);
+      const project = parseProject(doc);
+      // Keep a restore point from each time the project is opened (last 20 kept).
+      await this.db.exec("INSERT INTO snapshots (project_id, label, kind, doc, created_at) VALUES (?, NULL, 'open', ?, ?)", [id, doc, Date.now()]);
+      await this.db.exec("DELETE FROM snapshots WHERE project_id = ? AND kind = 'open' AND id NOT IN (SELECT id FROM snapshots WHERE project_id = ? AND kind = 'open' ORDER BY id DESC LIMIT 20)", [id, id]);
+      await this.enterProject(project);
     } catch (err) {
-      this.set({ error: toAppError(err) });
-    } finally {
-      this.set({ loadingMedia: false });
+      this.notify(toNotice(err));
     }
   }
+
+  private async enterProject(project: Project): Promise<void> {
+    this.set({
+      view: 'editor', history: createHistory(project), draft: null, selection: [], time: ZERO, assetUi: {}, importing: [],
+      saveState: 'saved', exportState: { phase: 'idle' }, exportOpen: false, phoneTab: null,
+    });
+    // Re-open each asset's file from app storage; anything missing is marked offline.
+    let dir: FileSystemDirectoryHandle | null = null;
+    try {
+      dir = await mediaDir();
+    } catch {
+      dir = null;
+    }
+    await Promise.all(
+      Object.values(project.assets).map(async (asset) => {
+        try {
+          if (!dir || !this.engine) throw new Error('no storage');
+          const file = await (await dir.getFileHandle(asset.id)).getFile();
+          await this.engine.addAsset(asset.id, new File([file], asset.name, { type: file.type }));
+          this.patchAssetUi(asset.id, emptyAssetUi('ready'));
+          void this.buildAssetUi(asset);
+        } catch {
+          this.patchAssetUi(asset.id, emptyAssetUi('offline'));
+        }
+      }),
+    );
+    this.engine?.setProject(project);
+    this.engine?.seek(ZERO);
+  }
+
+  async closeProject(): Promise<void> {
+    this.engine?.pause();
+    await this.saveNow();
+    const p = this.project;
+    if (p && this.engine) await Promise.all(Object.keys(p.assets).map((id) => this.engine!.removeAsset(id).catch(() => null)));
+    for (const ui of Object.values(this.state.assetUi)) {
+      ui.sprite?.close();
+      if (ui.posterUrl) URL.revokeObjectURL(ui.posterUrl);
+    }
+    this.set({ view: 'home', history: null, draft: null, selection: [], assetUi: {}, time: ZERO });
+    await this.refreshProjects();
+  }
+
+  async deleteProject(id: Id): Promise<void> {
+    if (!this.db) return;
+    const rows = await this.db.exec('SELECT doc FROM projects WHERE id = ?', [id]);
+    await this.db.exec('DELETE FROM projects WHERE id = ?', [id]);
+    // Remove the project's stored media too.
+    try {
+      const dir = await mediaDir();
+      const p = rows[0] ? parseProject(String(rows[0]['doc'])) : null;
+      if (p) await Promise.all(Object.keys(p.assets).map((a) => dir.removeEntry(a).catch(() => undefined)));
+    } catch {
+      /* nothing stored */
+    }
+    await this.refreshProjects();
+  }
+
+  private scheduleSave(): void {
+    this.set({ saveState: 'unsaved' });
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => void this.saveNow(), 600);
+  }
+
+  /** Autosave: every edit reaches the database within a second, which is also the crash recovery. */
+  async saveNow(): Promise<void> {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = null;
+    const p = this.project;
+    if (!p || !this.db || this.state.saveState === 'saved') return;
+    this.set({ saveState: 'saving' });
+    try {
+      await this.db.exec('UPDATE projects SET name = ?, format_version = ?, doc = ?, updated_at = ? WHERE id = ?', [p.name, p.formatVersion, serializeProject(p), Date.now(), p.id]);
+      if (this.project === p) this.set({ saveState: 'saved' });
+    } catch (err) {
+      this.set({ saveState: 'unsaved' });
+      this.notify(toNotice(err));
+    }
+  }
+
+  // ---------------------------------------------------------------- editing
+
+  /** Applies a command to the project and records it for undo. Returns false if it was rejected. */
+  edit(cmd: Command, label: MessageKey): boolean {
+    const h = this.state.history;
+    if (!h) return false;
+    try {
+      const next = execute(h, cmd, label);
+      if (next === h) return true;
+      this.set({ history: next, draft: null, draftInvalid: false });
+      this.afterChange(next.present);
+      return true;
+    } catch (err) {
+      this.notify(toNotice(err));
+      return false;
+    }
+  }
+
+  private afterChange(project: Project): void {
+    // Drop selected clips that no longer exist.
+    const selection = this.state.selection.filter((id) => findClip(project, id));
+    if (selection.length !== this.state.selection.length) this.set({ selection });
+    this.engine?.setProject(project);
+    const end = projectDuration(project);
+    if (gt(this.state.time, end)) this.seek(end);
+    this.scheduleSave();
+  }
+
+  /** Live preview while dragging: shows the result of `cmd` without recording it. */
+  setDraft(cmd: Command | null): void {
+    const base = this.project;
+    if (!base) return;
+    if (!cmd) {
+      if (this.state.draft) {
+        this.set({ draft: null, draftInvalid: false });
+        this.engine?.setProject(base);
+      }
+      return;
+    }
+    this.draftBase = base;
+    try {
+      const draft = applyCommand(base, cmd);
+      this.set({ draft, draftInvalid: false });
+      cancelAnimationFrame(this.draftFrame);
+      this.draftFrame = requestAnimationFrame(() => this.engine?.setProject(draft));
+    } catch {
+      this.set({ draftInvalid: true });
+    }
+  }
+
+  /** Turns the current drag preview into one undo step. */
+  commitDraft(cmd: Command, label: MessageKey): void {
+    cancelAnimationFrame(this.draftFrame);
+    const invalid = this.state.draftInvalid;
+    this.set({ draft: null, draftInvalid: false });
+    if (invalid) {
+      if (this.project) this.engine?.setProject(this.project);
+      return;
+    }
+    this.edit(cmd, label);
+  }
+
+  undo(): void {
+    const h = this.state.history;
+    if (!h || !canUndo(h)) return;
+    const next = undo(h);
+    this.set({ history: next });
+    this.afterChange(next.present);
+  }
+
+  redo(): void {
+    const h = this.state.history;
+    if (!h || !canRedo(h)) return;
+    const next = redo(h);
+    this.set({ history: next });
+    this.afterChange(next.present);
+  }
+
+  select(ids: Id[], additive = false): void {
+    const p = this.project;
+    if (!p) return;
+    const linked = withLinked(p, ids);
+    if (!additive) {
+      this.set({ selection: linked });
+      return;
+    }
+    const cur = new Set(this.state.selection);
+    const allIn = linked.every((id) => cur.has(id));
+    for (const id of linked) allIn ? cur.delete(id) : cur.add(id);
+    this.set({ selection: [...cur] });
+  }
+
+  splitAtPlayhead(): void {
+    const p = this.project;
+    if (!p) return;
+    const t = this.state.time;
+    // Split the selection if it is under the playhead, otherwise everything under the playhead.
+    let ids = this.state.selection.filter((id) => {
+      const c = findClip(p, id)?.clip;
+      return c && lt(c.start, t) && gt(clipEnd(c), t);
+    });
+    if (ids.length === 0) {
+      ids = p.tracks.filter((tr) => !tr.locked).flatMap((tr) => tr.clips.filter((c) => lt(c.start, t) && gt(clipEnd(c), t)).map((c) => c.id));
+    }
+    if (ids.length === 0) {
+      this.info('edit.nothing-to-split');
+      return;
+    }
+    this.edit({ type: 'splitClips', clipIds: withLinked(p, ids), at: t }, 'history.split');
+  }
+
+  deleteSelection(ripple = this.state.ripple): void {
+    const ids = this.state.selection;
+    if (ids.length === 0) return;
+    this.edit({ type: 'deleteClips', clipIds: ids, ripple }, ripple ? 'history.ripple-delete' : 'history.delete');
+  }
+
+  addMarker(): void {
+    const p = this.project;
+    if (!p) return;
+    const existing = p.markers.find((m) => m.time.n === this.state.time.n && m.time.d === this.state.time.d);
+    if (existing) this.edit({ type: 'removeMarker', markerId: existing.id }, 'history.marker-remove');
+    else this.edit({ type: 'addMarker', marker: { id: newId('m'), time: this.state.time, label: '', color: '#f0b354' } }, 'history.marker');
+  }
+
+  addTrack(kind: 'video' | 'audio'): void {
+    const p = this.project;
+    if (!p) return;
+    const n = p.tracks.filter((t) => t.kind === kind).length + 1;
+    this.edit({ type: 'addTrack', track: createTrack(kind, `${kind === 'video' ? 'V' : 'A'}${n}`) }, 'history.add-track');
+  }
+
+  // ---------------------------------------------------------------- media
+
+  async pickAndImport(): Promise<void> {
+    const files = await this.platform.pickMediaFiles();
+    if (files.length) await this.importFiles(files);
+  }
+
+  async importFiles(files: File[]): Promise<Id[]> {
+    const added: Id[] = [];
+    for (const file of files) {
+      const id = await this.importOne(file);
+      if (id) added.push(id);
+    }
+    return added;
+  }
+
+  private async importOne(file: File): Promise<Id | null> {
+    if (!this.engine || !this.project) return null;
+    const id = newId('a');
+    this.set({ importing: [...this.state.importing, { id, name: file.name }] });
+    try {
+      const info = await this.engine.addAsset(id, file);
+      const asset = this.toAsset(id, info);
+      this.patchAssetUi(id, emptyAssetUi(this.state.caps?.opfs ? 'copying' : 'ready'));
+      if (!this.edit({ type: 'addAsset', asset }, 'history.import')) return null;
+      void this.buildAssetUi(asset);
+      void this.storeMedia(id, file);
+      return id;
+    } catch (err) {
+      this.notify(toNotice(err));
+      return null;
+    } finally {
+      this.set({ importing: this.state.importing.filter((i) => i.id !== id) });
+    }
+  }
+
+  private toAsset(id: Id, info: MediaInfo): Asset {
+    return {
+      id,
+      name: info.name,
+      kind: info.kind,
+      duration: info.duration,
+      sizeBytes: info.sizeBytes,
+      video: info.video ? { width: info.video.width, height: info.video.height, frameRate: info.video.frameRate, rotation: info.video.rotation, codec: info.video.codec } : null,
+      audio: info.audio,
+    };
+  }
+
+  /** Copies the file into app storage so the project still opens after a restart. Streams; never loads it whole. */
+  private async storeMedia(id: Id, file: File): Promise<void> {
+    if (!this.state.caps?.opfs) return;
+    try {
+      const handle = await (await mediaDir()).getFileHandle(id, { create: true });
+      await file.stream().pipeTo(await handle.createWritable());
+      this.patchAssetUi(id, { status: 'ready' });
+    } catch (err) {
+      console.warn('[media] could not store', file.name, err);
+      this.patchAssetUi(id, { status: 'ready' });
+      this.notify({ kind: 'error', key: 'error.store-media', vars: { name: file.name } });
+    }
+  }
+
+  private patchAssetUi(id: Id, patch: Partial<AssetUi>): void {
+    const cur = this.state.assetUi[id] ?? emptyAssetUi('ready');
+    this.set({ assetUi: { ...this.state.assetUi, [id]: { ...cur, ...patch } } });
+  }
+
+  /** Filmstrip, poster and waveform for the library and timeline. Runs in the worker. */
+  private async buildAssetUi(asset: Asset): Promise<void> {
+    if (!this.engine) return;
+    try {
+      if (asset.video) {
+        const dur = toSeconds(asset.duration);
+        const count = asset.kind === 'image' ? 1 : Math.max(1, Math.min(60, Math.ceil(dur)));
+        const step = dur / count;
+        const tileH = 54;
+        const tiles = await this.engine.thumbnails(asset.id, Array.from({ length: count }, (_, i) => Math.min(dur, i * step + Math.min(0.1, step / 2))), tileH);
+        const tileW = tiles[0]?.width ?? 96;
+        const strip = new OffscreenCanvas(tileW * count, tileH);
+        const c = strip.getContext('2d')!;
+        tiles.forEach((t, i) => c.drawImage(t, i * tileW, 0));
+        const poster = new OffscreenCanvas(tileW, tileH);
+        poster.getContext('2d')!.drawImage(tiles[Math.min(tiles.length - 1, Math.floor(tiles.length / 10))]!, 0, 0);
+        tiles.forEach((t) => t.close());
+        const posterUrl = URL.createObjectURL(await poster.convertToBlob({ type: 'image/webp', quality: 0.8 }));
+        this.patchAssetUi(asset.id, { sprite: strip.transferToImageBitmap(), spriteCount: count, spriteStepSec: step, spriteTileW: tileW, spriteTileH: tileH, posterUrl });
+      }
+      if (asset.audio) {
+        const w = await this.engine.waveform(asset.id, 50);
+        this.patchAssetUi(asset.id, { peaks: w.peaks, peaksPerSecond: w.bucketsPerSecond });
+      }
+    } catch (err) {
+      console.warn('[media] preview data failed for', asset.name, err);
+    }
+  }
+
+  /** Puts an asset at the end of the timeline: picture on the first free video track, its sound linked below. */
+  addToTimeline(assetId: Id): void {
+    const p = this.project;
+    const asset = p?.assets[assetId];
+    if (!p || !asset) return;
+    const cmds: Command[] = [];
+    let project = p;
+    const empty = p.tracks.every((t) => t.clips.length === 0);
+    // The first clip sets the project frame rate, as editors conventionally do.
+    if (empty && asset.kind === 'video' && asset.video) {
+      const c: Command = { type: 'setProject', frameRate: asset.video.frameRate };
+      cmds.push(c);
+      project = applyCommand(project, c);
+    }
+    const rate = project.frameRate;
+    const start = snapToFrame(projectDuration(project), rate);
+    const seconds = asset.kind === 'image' ? rat(IMAGE_SECONDS) : asset.duration;
+    const duration = frameTime(Math.max(1, frameAt(seconds, rate)), rate);
+    const link = asset.kind === 'video' && asset.audio ? newId('l') : null;
+    const items: { trackId: Id; clip: Clip }[] = [];
+    const base = { assetId, start, duration, sourceIn: ZERO, linkId: link, level: 1 };
+    if (asset.kind !== 'audio') {
+      const track = project.tracks.find((t) => t.kind === 'video' && !t.locked);
+      if (!track) return void this.notify({ kind: 'error', key: 'edit.locked' });
+      items.push({ trackId: track.id, clip: { ...base, id: newId('c') } });
+    }
+    if (asset.audio) {
+      const track = project.tracks.find((t) => t.kind === 'audio' && !t.locked);
+      if (!track) return void this.notify({ kind: 'error', key: 'edit.locked' });
+      items.push({ trackId: track.id, clip: { ...base, id: newId('c') } });
+    }
+    cmds.push({ type: 'insertClips', items, mode: 'overwrite' });
+    if (this.edit({ type: 'batch', commands: cmds }, 'history.add-clip')) this.set({ selection: items.map((i) => i.clip.id) });
+  }
+
+  async removeAsset(assetId: Id): Promise<void> {
+    if (!this.edit({ type: 'removeAsset', assetId }, 'history.remove-media')) return;
+    // The stored file is kept so that undo can bring the media back within this session.
+  }
+
+  // ---------------------------------------------------------------- transport
 
   togglePlay(): void {
     if (!this.engine) return;
@@ -110,14 +525,21 @@ class Controller {
   }
 
   seek(t: Rational): void {
-    this.engine?.seek(t);
-    if (this.engine) this.set({ time: this.engine.currentTime });
+    const p = selectProject(this.state);
+    if (!this.engine || !p) return;
+    const snapped = snapToFrame(max(ZERO, t), p.frameRate);
+    this.engine.seek(snapped);
+    this.set({ time: this.engine.currentTime });
+  }
+
+  seekSeconds(sec: number): void {
+    this.seek(fromSeconds(Math.max(0, sec)));
   }
 
   stepFrames(delta: number): void {
-    const { media, time } = useStore.getState();
-    if (!media?.video) return;
-    this.seek(add(time, frameTime(delta, media.video.frameRate)));
+    const p = this.project;
+    if (!p) return;
+    this.seek(add(this.state.time, mul(rat(delta), frameTime(1, p.frameRate))));
   }
 
   snapshot(t: Rational, maxWidth: number): Promise<Snapshot> {
@@ -125,62 +547,50 @@ class Controller {
     return this.engine.snapshot(t, maxWidth);
   }
 
+  // ---------------------------------------------------------------- export
+
   buildSettings(choice: ExportChoice): ExportSettings | null {
-    const { media } = useStore.getState();
-    if (!media?.video) return null;
-    const v = media.video;
-    const srcShort = Math.min(v.width, v.height);
-    const scale = choice.shortSide ? Math.min(1, choice.shortSide / srcShort) : 1;
-    const width = even(v.width * scale);
-    const height = even(v.height * scale);
-    const fps = v.frameRate.n / v.frameRate.d;
+    const p = this.project;
+    if (!p) return null;
+    const { width: cw, height: ch } = p.canvas;
+    const scale = choice.shortSide ? choice.shortSide / Math.min(cw, ch) : 1;
+    const width = even(cw * scale);
+    const height = even(ch * scale);
+    const fps = p.frameRate.n / p.frameRate.d;
     // About 0.13 bits per pixel per frame: 8 Mbit/s at 1080p30.
-    const videoBitrate = Math.round(Math.min(60_000_000, Math.max(800_000, width * height * fps * 0.13)));
-    return {
-      container: choice.format === 'mp4-avc' ? 'mp4' : 'webm',
-      videoCodec: choice.format === 'mp4-avc' ? 'avc' : 'vp9',
-      width,
-      height,
-      frameRate: v.frameRate,
-      videoBitrate,
-      audioBitrate: 160_000,
-    };
+    const videoBitrate = Math.round(Math.min(80_000_000, Math.max(800_000, width * height * fps * 0.13 * choice.quality)));
+    return { container: choice.format === 'mp4-avc' ? 'mp4' : 'webm', videoCodec: choice.format === 'mp4-avc' ? 'avc' : 'vp9', width, height, videoBitrate, audioBitrate: 192_000 };
   }
 
   async export(choice: ExportChoice, forceAppStorage = false): Promise<void> {
-    const { media } = useStore.getState();
+    const p = this.project;
     const settings = this.buildSettings(choice);
-    if (!this.engine || !media || !settings) return;
-    const base = media.name.replace(/\.[^.]+$/, '');
-    const name = `${base}-cinevyx.${settings.container}`;
+    if (!this.engine || !p || !settings) return;
+    const safe = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'cinevyx';
+    const name = `${safe}.${settings.container}`;
     const mime = settings.container === 'mp4' ? 'video/mp4' : 'video/webm';
     let target: ExportTarget | null;
     try {
       target = forceAppStorage ? await this.appStorageTarget(name) : await this.platform.createExportTarget(name, mime);
     } catch (err) {
-      this.set({ error: toAppError(err) });
+      this.notify(toNotice(err));
       return;
     }
     if (!target) return;
-    this.set({ exportState: { phase: 'running', frame: 0, total: 0 }, error: null });
+    this.set({ exportState: { phase: 'running', frame: 0, total: 0 }, notice: null });
     try {
-      const result = await this.engine.export(settings, target.handle, (frame, total) =>
-        this.set({ exportState: { phase: 'running', frame, total } }),
-      );
+      const result = await this.engine.export(settings, target.handle, (frame, total) => this.set({ exportState: { phase: 'running', frame, total } }));
       const probe = await this.platform.probeExport(target).catch(() => null);
       this.set({ exportState: { phase: 'done', result, target, probe, delivered: target.location === 'user-file' ? 'saved' : null } });
-      const db = await this.platform.openDb();
-      await db.exec('INSERT INTO exports (project_id, name, settings, frames, bytes, elapsed_ms, created_at) VALUES (NULL, ?, ?, ?, ?, ?, ?)', [
-        target.name, JSON.stringify(settings), result.frames, result.bytes, result.elapsedMs, Date.now(),
+      await this.db?.exec('INSERT INTO exports (project_id, name, settings, frames, bytes, elapsed_ms, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', [
+        p.id, target.name, JSON.stringify(settings), result.frames, result.bytes, result.elapsedMs, Date.now(),
       ]);
-      void this.refreshDb();
     } catch (err) {
-      if (err instanceof EngineError && err.code === 'cancelled') {
-        await this.removeTarget(target);
-        this.set({ exportState: { phase: 'cancelled' } });
-      } else {
-        await this.removeTarget(target);
-        this.set({ exportState: { phase: 'idle' }, error: toAppError(err) });
+      await this.removeTarget(target);
+      if (err instanceof EngineError && err.code === 'cancelled') this.set({ exportState: { phase: 'cancelled' } });
+      else {
+        this.set({ exportState: { phase: 'idle' } });
+        this.notify(toNotice(err));
       }
     }
   }
@@ -204,26 +614,14 @@ class Controller {
   }
 
   async deliver(): Promise<void> {
-    const st = useStore.getState().exportState;
+    const st = this.state.exportState;
     if (st.phase !== 'done') return;
     try {
       const delivered = await this.platform.deliverExport(st.target);
       this.set({ exportState: { ...st, delivered } });
     } catch (err) {
-      this.set({ error: toAppError(err) });
+      this.notify(toNotice(err));
     }
-  }
-
-  resetExport(): void {
-    this.set({ exportState: { phase: 'idle' } });
-  }
-
-  /** Position as a fraction 0..1 of the clip, for the scrub bar. */
-  seekFraction(f: number): void {
-    const { media } = useStore.getState();
-    if (!media) return;
-    const us = Math.round(toSeconds(media.duration) * Math.min(1, Math.max(0, f)) * 1e6);
-    this.seek(rat(us, 1_000_000));
   }
 }
 

@@ -1,6 +1,6 @@
-import { type Rational, ZERO, clamp, rat, toSeconds } from '@cinevyx/core';
+import { type Id, type Project, type Rational, ZERO, clamp, projectDuration, rat, toSeconds } from '@cinevyx/core';
 import { AudioPlayer } from './audio/player';
-import { EngineError, type EngineCall, type EngineReplies, type ExportResult, type ExportSettings, type FromWorker, type MediaInfo, type Snapshot, type ToWorker } from './protocol';
+import { EngineError, type EngineCall, type EngineReplies, type ExportResult, type ExportSettings, type FromWorker, type MediaInfo, type Snapshot, type ToWorker, type Waveform } from './protocol';
 import type { RendererBackend } from './render/renderer';
 
 export interface EngineEvents {
@@ -9,7 +9,7 @@ export interface EngineEvents {
   onError?(message: string): void;
 }
 
-/** Main-thread handle to the engine worker. All decoding, rendering and export happen in the worker. */
+/** Main-thread handle to the engine worker. All decoding, rendering, mixing and export happen in the worker. */
 export class EngineClient {
   private readonly worker: Worker;
   private readonly audio = new AudioPlayer();
@@ -18,7 +18,7 @@ export class EngineClient {
   private playId = 0;
   private anchorTimer: ReturnType<typeof setInterval> | null = null;
   private exportProgress: ((frame: number, total: number) => void) | null = null;
-  private info: MediaInfo | null = null;
+  private duration: Rational = ZERO;
   private time: Rational = ZERO;
   private isPlaying = false;
   readonly ready: Promise<{ backend: RendererBackend }>;
@@ -69,7 +69,11 @@ export class EngineClient {
         this.audio.push(msg.playId, msg.timestamp, msg.sampleRate, msg.channels);
         break;
       case 'ended':
-        if (msg.playId === this.playId) this.setPlaying(false);
+        if (msg.playId === this.playId) {
+          this.setPlaying(false);
+          this.time = this.duration;
+          this.events.onTime?.(this.time);
+        }
         break;
       case 'exportProgress':
         this.exportProgress?.(msg.frame, msg.totalFrames);
@@ -90,23 +94,29 @@ export class EngineClient {
     }
   }
 
-  async open(file: File): Promise<MediaInfo> {
-    this.pause();
-    this.info = await this.call({ type: 'open', file });
-    this.time = ZERO;
-    return this.info;
+  /** Registers a media file with the engine and returns what it contains. */
+  addAsset(assetId: Id, file: File): Promise<MediaInfo> {
+    return this.call({ type: 'addAsset', assetId, file });
   }
 
-  async close(): Promise<void> {
-    this.pause();
-    this.info = null;
-    await this.call({ type: 'close' });
+  removeAsset(assetId: Id): Promise<null> {
+    return this.call({ type: 'removeAsset', assetId });
+  }
+
+  /** Gives the engine the current project. Stops playback and redraws the frame under the playhead. */
+  setProject(project: Project): void {
+    if (this.isPlaying) {
+      this.playId++;
+      this.setPlaying(false);
+    }
+    this.duration = projectDuration(project);
+    this.send({ type: 'setProject', project });
   }
 
   async play(): Promise<void> {
-    if (!this.info || this.isPlaying) return;
+    if (this.isPlaying || toSeconds(this.duration) <= 0) return;
     // Restart from the beginning when at (or within a frame of) the end.
-    const nearEnd = toSeconds(this.info.duration) - toSeconds(this.time) < 0.05;
+    const nearEnd = toSeconds(this.duration) - toSeconds(this.time) < 0.05;
     const from = nearEnd ? ZERO : this.time;
     const playId = ++this.playId;
     this.setPlaying(true);
@@ -124,17 +134,24 @@ export class EngineClient {
   }
 
   seek(t: Rational): void {
-    if (!this.info) return;
     if (this.isPlaying) {
       this.playId++;
       this.setPlaying(false);
     }
-    this.time = clamp(t, ZERO, this.info.duration);
+    this.time = clamp(t, ZERO, this.duration);
     this.send({ type: 'seek', t: this.time });
   }
 
   snapshot(t: Rational, maxWidth: number): Promise<Snapshot> {
     return this.call({ type: 'snapshot', t, maxWidth });
+  }
+
+  thumbnails(assetId: Id, times: number[], height: number): Promise<ImageBitmap[]> {
+    return this.call({ type: 'thumbnails', assetId, times, height });
+  }
+
+  waveform(assetId: Id, bucketsPerSecond = 50): Promise<Waveform> {
+    return this.call({ type: 'waveform', assetId, bucketsPerSecond });
   }
 
   async export(settings: ExportSettings, handle: FileSystemFileHandle, onProgress: (frame: number, total: number) => void): Promise<ExportResult> {

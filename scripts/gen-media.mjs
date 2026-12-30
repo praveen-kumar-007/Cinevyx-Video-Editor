@@ -45,4 +45,17 @@ if (want('vp9-360p.webm')) {
   console.log('  vp9-360p.webm');
 }
 if (want('silent-360p.mp4')) h264(['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30:duration=2', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'], join(out, 'silent-360p.mp4'));
+if (want('rotated-90.mp4')) {
+  // Same pictures as the landscape clip, flagged to be shown rotated by 90 degrees (like a phone recording).
+  run(['-display_rotation', '90', '-i', join(out, 'landscape-720p30.mp4'), '-c', 'copy', join(out, 'rotated-90.mp4')]);
+  console.log('  rotated-90.mp4');
+}
+if (want('tone.wav')) {
+  run(['-f', 'lavfi', '-i', 'sine=frequency=880:sample_rate=44100:duration=4', '-ac', '1', join(out, 'tone.wav')]);
+  console.log('  tone.wav');
+}
+if (want('photo.png')) {
+  run(['-f', 'lavfi', '-i', 'testsrc2=size=800x600:rate=1:duration=1', '-frames:v', '1', join(out, 'photo.png')]);
+  console.log('  photo.png');
+}
 console.log('Done.');

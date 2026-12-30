@@ -1,10 +1,12 @@
-import { frameTime, toSeconds } from '@cinevyx/core';
+import { type Id, type Project, frameTime, projectDuration, toSeconds } from '@cinevyx/core';
 import {
-  AudioSampleSource, CanvasSource, Mp4OutputFormat, Output, Quality, StreamTarget, WebMOutputFormat,
+  AudioSample, AudioSampleSource, CanvasSource, Mp4OutputFormat, Output, Quality, StreamTarget, WebMOutputFormat,
   canEncodeVideo, getFirstEncodableAudioCodec, type AudioCodec, type StreamTargetChunk,
 } from 'mediabunny';
-import { EngineError, type ExportResult, type ExportSettings } from '../protocol';
+import { EngineError, type ExportResult, type ExportSettings, MIX_CHANNELS, MIX_RATE } from '../protocol';
 import type { Renderer } from '../render/renderer';
+import { Compositor } from '../worker/composition';
+import { Mixer } from '../worker/mixer';
 import type { MediaReader } from './reader';
 
 export interface ExportJob {
@@ -12,11 +14,12 @@ export interface ExportJob {
 }
 
 /**
- * Renders the media through the given renderer (the same one the preview uses) and encodes it.
- * Output is streamed to the file handle; frames are never accumulated in memory.
+ * Renders the project frame by frame through the same compositor, renderer and mixer the
+ * preview uses, and encodes the result. Output is streamed to the file handle.
  */
 export async function runExport(
-  reader: MediaReader,
+  project: Project,
+  assets: ReadonlyMap<Id, MediaReader>,
   renderer: Renderer,
   settings: ExportSettings,
   handle: FileSystemFileHandle,
@@ -24,8 +27,11 @@ export async function runExport(
   onProgress: (frame: number, total: number) => void,
 ): Promise<ExportResult> {
   const started = performance.now();
-  const { info } = reader;
-  if (!info.video) throw new EngineError('no-video', 'Nothing to export: no video track');
+  const fps = project.frameRate;
+  const fpsNum = fps.n / fps.d;
+  const durationSec = toSeconds(projectDuration(project));
+  const totalFrames = Math.ceil(durationSec * fpsNum - 1e-6);
+  if (totalFrames <= 0) throw new EngineError('empty-timeline', 'There is nothing on the timeline to export');
   if (!(await canEncodeVideo(settings.videoCodec, { width: settings.width, height: settings.height, bitrate: settings.videoBitrate }))) {
     throw new EngineError('cannot-encode', `This device cannot encode ${settings.videoCodec} at ${settings.width}x${settings.height}`);
   }
@@ -35,7 +41,6 @@ export async function runExport(
   const output = new Output({ format, target: new StreamTarget(writable as WritableStream<StreamTargetChunk>, { chunked: true }) });
 
   renderer.resize(settings.width, settings.height);
-  const fpsNum = settings.frameRate.n / settings.frameRate.d;
   const videoSource = new CanvasSource(renderer.canvas, {
     codec: settings.videoCodec,
     quality: new Quality({ bitrate: settings.videoBitrate }),
@@ -44,13 +49,13 @@ export async function runExport(
   });
   output.addVideoTrack(videoSource, { frameRate: fpsNum });
 
-  const audioSink = reader.audioSink();
+  const hasAudio = project.tracks.some((t) => t.kind === 'audio' && !t.muted && t.clips.length > 0);
   let audioSource: AudioSampleSource | null = null;
   let audioCodec: AudioCodec | null = null;
-  if (audioSink && info.audio) {
+  if (hasAudio) {
     audioCodec = await getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), {
-      numberOfChannels: info.audio.channels,
-      sampleRate: info.audio.sampleRate,
+      numberOfChannels: MIX_CHANNELS,
+      sampleRate: MIX_RATE,
       bitrate: settings.audioBitrate,
     });
     if (audioCodec) {
@@ -59,46 +64,45 @@ export async function runExport(
     }
   }
 
+  const compositor = new Compositor(assets);
+  compositor.setProject(project);
+  const mixer = new Mixer(assets);
+  mixer.setProject(project);
+
   await output.start();
-  const durationSec = toSeconds(info.duration);
-  const totalFrames = Math.max(1, Math.floor(durationSec * fpsNum + 1e-6));
   const frameDur = 1 / fpsNum;
   let frames = 0;
 
   const videoTask = (async () => {
-    const sink = reader.videoSink();
-    function* times(): Generator<number> {
-      for (let i = 0; i < totalFrames; i++) yield toSeconds(frameTime(i, settings.frameRate));
-    }
-    let i = 0;
-    for await (const sample of sink.samplesAtTimestamps(times())) {
+    for (let i = 0; i < totalFrames; i++) {
+      if (job.cancelled) return;
+      const t = frameTime(i, fps);
+      const frame = await compositor.frameAt(t, true);
       try {
-        if (job.cancelled) return;
-        if (sample) {
-          const frame = sample.toVideoFrame();
-          try {
-            renderer.render([{ source: frame, width: frame.displayWidth, height: frame.displayHeight, rotation: sample.rotation, opacity: 1 }]);
-          } finally {
-            frame.close();
-          }
-        } else {
-          renderer.render([]);
-        }
-        await videoSource.add(toSeconds(frameTime(i, settings.frameRate)), frameDur);
-        frames = ++i;
-        if (i % 5 === 0 || i === totalFrames) onProgress(i, totalFrames);
+        renderer.render(frame.layers);
       } finally {
-        sample?.close();
+        frame.release();
       }
+      await videoSource.add(toSeconds(t), frameDur);
+      frames = i + 1;
+      if (frames % 5 === 0 || frames === totalFrames) onProgress(frames, totalFrames);
     }
     videoSource.close();
   })();
 
   const audioTask = (async () => {
-    if (!audioSink || !audioSource) return;
-    for await (const sample of audioSink.samples(0, totalFrames * frameDur)) {
+    if (!audioSource) return;
+    const total = Math.round(totalFrames * frameDur * MIX_RATE);
+    const CHUNK = 4800;
+    for (let pos = 0; pos < total; pos += CHUNK) {
+      if (job.cancelled) return;
+      const n = Math.min(CHUNK, total - pos);
+      const [l, r] = await mixer.mix(pos, n);
+      const planar = new Float32Array(n * 2);
+      planar.set(l, 0);
+      planar.set(r, n);
+      const sample = new AudioSample({ data: planar, format: 'f32-planar', numberOfChannels: MIX_CHANNELS, sampleRate: MIX_RATE, timestamp: pos / MIX_RATE });
       try {
-        if (job.cancelled) return;
         await audioSource.add(sample);
       } finally {
         sample.close();
@@ -115,15 +119,11 @@ export async function runExport(
     await output.cancel().catch(() => undefined);
     await writable.abort().catch(() => undefined);
     throw err;
+  } finally {
+    compositor.dispose();
+    mixer.reset();
   }
 
   const file = await handle.getFile();
-  return {
-    frames,
-    bytes: file.size,
-    elapsedMs: Math.round(performance.now() - started),
-    videoCodec: settings.videoCodec,
-    audioCodec,
-    backend: renderer.backend,
-  };
+  return { frames, bytes: file.size, elapsedMs: Math.round(performance.now() - started), videoCodec: settings.videoCodec, audioCodec, backend: renderer.backend };
 }

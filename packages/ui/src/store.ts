@@ -1,10 +1,11 @@
-import { type Rational, ZERO } from '@cinevyx/core';
-import type { ExportResult, MediaInfo, RendererBackend } from '@cinevyx/engine';
+import { type History, type Id, type Project, type Rational, ZERO } from '@cinevyx/core';
+import type { ExportResult, RendererBackend } from '@cinevyx/engine';
 import type { Capabilities, CapabilityProblem, ExportTarget, ProbeResult } from '@cinevyx/platform';
 import { create } from 'zustand';
 import type { Lang, MessageKey } from './i18n';
 
-export interface AppError {
+export interface Notice {
+  kind: 'error' | 'info';
   key: MessageKey;
   vars?: Record<string, string | number>;
 }
@@ -15,19 +16,59 @@ export type ExportState =
   | { phase: 'done'; result: ExportResult; target: ExportTarget; probe: ProbeResult | null; delivered: 'saved' | 'downloaded' | 'shared' | null }
   | { phase: 'cancelled' };
 
+/** Per-asset data the interface needs that is not part of the saved project. */
+export interface AssetUi {
+  /** Filmstrip: `count` thumbnails side by side, one every `stepSec` seconds of source. */
+  sprite: ImageBitmap | null;
+  spriteCount: number;
+  spriteStepSec: number;
+  spriteTileW: number;
+  spriteTileH: number;
+  /** Small picture for the library, as an object URL. */
+  posterUrl: string | null;
+  peaks: Float32Array | null;
+  peaksPerSecond: number;
+  /** `copying`: still being saved into app storage. `offline`: the file could not be found. */
+  status: 'ready' | 'copying' | 'offline';
+}
+
+export interface ProjectSummary {
+  id: Id;
+  name: string;
+  updatedAt: number;
+  width: number;
+  height: number;
+  durationSec: number;
+}
+
 export interface AppState {
   lang: Lang;
   booting: boolean;
   caps: Capabilities | null;
   problems: CapabilityProblem[];
   backend: RendererBackend | null;
-  db: { persistent: boolean; version: string; exportCount: number } | null;
-  media: MediaInfo | null;
-  loadingMedia: boolean;
+  dbPersistent: boolean | null;
+  view: 'home' | 'editor';
+  projects: ProjectSummary[];
+  history: History | null;
+  /** Uncommitted project shown while dragging; null otherwise. */
+  draft: Project | null;
+  draftInvalid: boolean;
+  assetUi: Record<Id, AssetUi>;
+  importing: { id: Id; name: string }[];
+  selection: Id[];
   time: Rational;
   playing: boolean;
+  /** Timeline zoom in pixels per second. */
+  zoom: number;
+  snapping: boolean;
+  ripple: boolean;
+  saveState: 'saved' | 'saving' | 'unsaved';
+  exportOpen: boolean;
   exportState: ExportState;
-  error: AppError | null;
+  notice: Notice | null;
+  /** Which panel the phone layout shows under the timeline. */
+  phoneTab: 'media' | 'inspector' | null;
 }
 
 function initialLang(): Lang {
@@ -46,11 +87,27 @@ export const useStore = create<AppState>(() => ({
   caps: null,
   problems: [],
   backend: null,
-  db: null,
-  media: null,
-  loadingMedia: false,
+  dbPersistent: null,
+  view: 'home',
+  projects: [],
+  history: null,
+  draft: null,
+  draftInvalid: false,
+  assetUi: {},
+  importing: [],
+  selection: [],
   time: ZERO,
   playing: false,
+  zoom: 60,
+  snapping: true,
+  ripple: false,
+  saveState: 'saved',
+  exportOpen: false,
   exportState: { phase: 'idle' },
-  error: null,
+  notice: null,
+  phoneTab: null,
 }));
+
+/** The project to show: the live drag preview if there is one, otherwise the committed state. */
+export const selectProject = (s: AppState): Project | null => s.draft ?? s.history?.present ?? null;
+export const useProject = (): Project | null => useStore(selectProject);
