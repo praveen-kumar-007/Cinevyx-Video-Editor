@@ -63,6 +63,7 @@ export function CaptionsPanel() {
   const lang = useStore((s) => s.lang);
   const memory = useStore((s) => s.caps?.memoryGb ?? 8);
   const touch = useStore((s) => s.caps?.touch ?? false);
+  const singleThread = useStore((s) => s.caps?.crossOriginIsolated === false);
   const [language, setLanguage] = useState<string>(lang === 'hi' ? 'hi' : '');
   // Phones and small machines start on the small-footprint model.
   const [model, setModel] = useState<SttModel['id']>(touch || memory < 8 ? 'base' : 'small');
@@ -97,6 +98,7 @@ export function CaptionsPanel() {
           ))}
         </select>
       </label>
+      {singleThread && <p data-testid="caption-single-thread" className="text-[11px] text-muted">{t('captions.single-thread')}</p>}
       <p className="text-[11px] text-muted">{t('captions.download')}</p>
 
       {job.phase === 'model' || job.phase === 'listening' ? (

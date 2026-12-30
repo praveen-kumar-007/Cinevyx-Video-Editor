@@ -17,6 +17,16 @@
 }
 
 html, body, #root { height: 100%; }
+/* Keep the interface clear of the status bar, camera cut-out and gesture bar on phones. */
+#root {
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+}
+.cx-overlay {
+  top: env(safe-area-inset-top, 0px);
+  bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.6);
+}
 body {
   margin: 0;
   background: var(--color-bg);

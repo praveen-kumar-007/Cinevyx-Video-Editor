@@ -74,7 +74,7 @@ export function ExportDialog() {
   const ratio = (w: number, h: number) => (w === h ? '1:1' : w * 9 === h * 16 ? '16:9' : w * 16 === h * 9 ? '9:16' : w * 5 === h * 4 ? '4:5' : `${w}×${h}`);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4" onPointerDown={(e) => e.target === e.currentTarget && close()}>
+    <div className="cx-overlay fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4" onPointerDown={(e) => e.target === e.currentTarget && close()}>
       <div role="dialog" aria-modal="true" aria-label={t('export.title')} data-testid="export-dialog" className="max-h-full w-full overflow-y-auto rounded-t-2xl border border-line bg-surface p-4 shadow-2xl sm:max-w-md sm:rounded-2xl">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-base font-semibold text-text">{t('export.title')}</h2>
