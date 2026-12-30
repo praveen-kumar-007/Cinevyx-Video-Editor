@@ -16,6 +16,7 @@ export class EngineClient {
   private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private nextId = 1;
   private playId = 0;
+  private seekSeq = 0;
   private anchorTimer: ReturnType<typeof setInterval> | null = null;
   private exportProgress: ((frame: number, total: number) => void) | null = null;
   private duration: Rational = ZERO;
@@ -62,6 +63,8 @@ export class EngineClient {
         break;
       }
       case 'time':
+        // Drop reports from an older seek or a playback that has since stopped.
+        if (msg.playId !== undefined ? !this.isPlaying || msg.playId !== this.playId : msg.seq !== this.seekSeq) break;
         this.time = rat(msg.timeUs, 1_000_000);
         this.events.onTime?.(this.time);
         break;
@@ -139,7 +142,7 @@ export class EngineClient {
       this.setPlaying(false);
     }
     this.time = clamp(t, ZERO, this.duration);
-    this.send({ type: 'seek', t: this.time });
+    this.send({ type: 'seek', t: this.time, seq: ++this.seekSeq });
   }
 
   snapshot(t: Rational, maxWidth: number): Promise<Snapshot> {

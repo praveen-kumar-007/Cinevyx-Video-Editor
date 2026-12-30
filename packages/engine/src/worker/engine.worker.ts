@@ -27,7 +27,7 @@ let playToken = 0;
 let anchorEpochMs = 0;
 let playFromSec = 0;
 let position: Rational = ZERO;
-let pendingSeek: Rational | null = null;
+let pendingSeek: { t: Rational; seq: number | null } | null = null;
 let seeking = false;
 let exportJob: ExportJob | null = null;
 
@@ -44,8 +44,9 @@ function sizePreview(): void {
   preview.resize(Math.max(2, Math.round(width * s)), Math.max(2, Math.round(height * s)));
 }
 
-function requestSeek(t: Rational): void {
-  pendingSeek = t;
+/** `seq` is the client's seek number; null for internal redraws, which report no position. */
+function requestSeek(t: Rational, seq: number | null): void {
+  pendingSeek = { t, seq };
   void runSeeks();
 }
 
@@ -54,15 +55,15 @@ async function runSeeks(): Promise<void> {
   seeking = true;
   try {
     while (pendingSeek !== null && preview) {
-      const t = pendingSeek;
+      const { t, seq } = pendingSeek;
       pendingSeek = null;
-      const frame = await compositor.frameAt(t, false);
+      const frame = await compositor.frameAt(t, false, preview.canvas.height);
       try {
         // Skip drawing if a newer seek arrived while this one was decoding.
         if (pendingSeek === null && preview) {
           preview.render(frame.layers);
           position = t;
-          post({ type: 'time', timeUs: Math.round(toSeconds(t) * 1e6) });
+          if (seq !== null) post({ type: 'time', timeUs: Math.round(toSeconds(t) * 1e6), seq });
         }
       } finally {
         frame.release();
@@ -91,12 +92,12 @@ async function videoLoop(token: number): Promise<void> {
     }
     const index = frameAt(fromSeconds(now), rate);
     const t = frameTime(index, rate);
-    const frame = await compositor.frameAt(t, true);
+    const frame = await compositor.frameAt(t, true, preview.canvas.height);
     try {
       if (token !== playToken || !preview) return;
       preview.render(frame.layers);
       position = t;
-      post({ type: 'time', timeUs: Math.round(toSeconds(t) * 1e6) });
+      post({ type: 'time', timeUs: Math.round(toSeconds(t) * 1e6), playId: token });
     } finally {
       frame.release();
     }
@@ -134,7 +135,7 @@ async function snapshot(t: Rational, maxWidth: number): Promise<Snapshot> {
   const w = Math.max(2, Math.round(project.canvas.width * scale));
   const h = Math.max(2, Math.round(project.canvas.height * scale));
   renderer.resize(w, h);
-  const frame = await compositor.frameAt(t, false);
+  const frame = await compositor.frameAt(t, false, h);
   try {
     renderer.render(frame.layers);
     // Read back in the same task, before the canvas is presented and cleared.
@@ -267,13 +268,13 @@ ctx.onmessage = (ev: MessageEvent<ToWorker>) => {
       compositor.setProject(project);
       mixer.setProject(project);
       if (sizeChanged) sizePreview();
-      requestSeek(position);
+      requestSeek(pendingSeek?.t ?? position, pendingSeek?.seq ?? null);
       break;
     }
     case 'seek':
       playToken++;
       compositor.reset();
-      requestSeek(msg.t);
+      requestSeek(msg.t, msg.seq);
       break;
     case 'play':
       if (!project) break;

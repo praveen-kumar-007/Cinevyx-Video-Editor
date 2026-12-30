@@ -77,7 +77,7 @@ export async function runExport(
     for (let i = 0; i < totalFrames; i++) {
       if (job.cancelled) return;
       const t = frameTime(i, fps);
-      const frame = await compositor.frameAt(t, true);
+      const frame = await compositor.frameAt(t, true, settings.height);
       try {
         renderer.render(frame.layers);
       } finally {

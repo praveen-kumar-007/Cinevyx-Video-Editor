@@ -78,6 +78,10 @@ input, textarea { user-select: text; }
   }
   .cx-clip-video { @apply border-accent/50 bg-[#2a2550]; }
   .cx-clip-audio { @apply border-ok/40 bg-[#12302b]; }
+  .cx-clip-text { @apply border-warn/50 bg-[#3a2f14]; }
+  .cx-key-dot { @apply pointer-events-none absolute bottom-0.5 h-2 w-2 -translate-x-1/2 rotate-45 bg-warn; }
+  .cx-color { @apply h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-line bg-surface-2 p-0.5; }
+  .cx-textarea { @apply min-h-16 w-full resize-y rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-sm font-normal text-text focus-visible:outline-2 focus-visible:outline-accent; }
   .cx-clip-selected { @apply border-text ring-2 ring-accent-strong; z-index: 5; }
   .cx-clip-invalid { @apply border-danger ring-2 ring-danger; }
   .cx-clip-offline { @apply border-danger/70 opacity-60; }

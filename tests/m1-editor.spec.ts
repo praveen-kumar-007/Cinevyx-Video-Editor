@@ -6,6 +6,20 @@ import { addToTimeline, app, boot, brightness, clips, durationSec, exportToDisk,
 
 const desktopOnly = (name: string) => test.skip(name !== 'desktop', 'same code path on both viewports');
 
+/** Makes `mediaClip(id, assetId, startSec, durationSec, sourceInSec)` available inside the page. */
+async function installClipHelper(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const one = (v: number) => ({ v });
+    (globalThis as any).mediaClip = (id: string, assetId: string, start: number, duration: number, sourceIn = 0) => ({
+      kind: 'media', id, assetId, start: { n: start, d: 1 }, duration: { n: duration, d: 1 }, sourceIn: { n: sourceIn, d: 1 }, linkId: null,
+      transform: { x: one(0), y: one(0), scale: one(1), rotation: one(0), opacity: one(1) }, volume: one(1),
+    });
+  });
+}
+declare const mediaClip: (id: string, assetId: string, start: number, duration: number, sourceIn?: number) => unknown;
+
+test.beforeEach(async ({ page }) => installClipHelper(page));
+
 /** A project with the 5 s landscape clip on the timeline. */
 async function projectWithClip(page: Page, shape: '16:9' | '9:16' = '16:9'): Promise<string> {
   await boot(page);
@@ -244,7 +258,7 @@ test('audio-only and image clips, track mute, and levels reach the export', asyn
 
   // Halve the volume: about 6 dB quieter.
   const audio = list.find((c) => c.kind === 'audio')!;
-  await app(page, ({ controller }, id) => controller.edit({ type: 'setClip', clipId: id, level: 0.5 }, 'history.level'), audio.id);
+  await app(page, ({ controller }, id) => controller.edit({ type: 'setProp', clipId: id, prop: 'volume', value: 0.5, at: { n: 0, d: 1 } }, 'history.level'), audio.id);
   await app(page, ({ useStore }) => useStore.setState({ exportState: { phase: 'idle' } }));
   const quiet = await exportToDisk(page, 'mp4-avc', 480, 'm1-tone-quiet.mp4');
   expect(level - meanVolumeDb(quiet, 5.5, 8.5)).toBeGreaterThan(5);
@@ -260,13 +274,13 @@ test('two video tracks are layered, and opacity blends them', async ({ page }, i
   await app(page, ({ controller }) => controller.addTrack('video'));
   await app(page, ({ controller, useStore }, assetId) => {
     const top = useStore.getState().history.present.tracks.filter((t: any) => t.kind === 'video')[1];
-    controller.edit({ type: 'insertClips', mode: 'overwrite', items: [{ trackId: top.id, clip: { id: 'overlay', assetId, start: { n: 0, d: 1 }, duration: { n: 5, d: 1 }, sourceIn: { n: 0, d: 1 }, linkId: null, level: 1 } }] }, 'history.add-clip');
+    controller.edit({ type: 'insertClips', mode: 'overwrite', items: [{ trackId: top.id, clip: mediaClip('overlay', assetId, 0, 5) }] }, 'history.add-clip');
   }, photo);
   await expect(page.getByTestId('lane-video')).toHaveCount(2);
   const above = await snapshot(page, 2);
   expect(meanDiff(below, above)).toBeGreaterThan(10);
   // At 50% opacity the picture sits between the two.
-  await app(page, ({ controller }) => controller.edit({ type: 'setClip', clipId: 'overlay', level: 0.5 }, 'history.level'));
+  await app(page, ({ controller }) => controller.edit({ type: 'setProp', clipId: 'overlay', prop: 'opacity', value: 0.5, at: { n: 0, d: 1 } }, 'history.level'));
   const mixed = await snapshot(page, 2);
   const toBelow = meanDiff(mixed, below);
   const toAbove = meanDiff(mixed, above);
@@ -392,7 +406,7 @@ test('the timeline stays responsive with 500 clips', async ({ page }, info) => {
     const track = p.tracks.find((t: any) => t.kind === 'video').id;
     const items = Array.from({ length: 498 }, (_, i) => ({
       trackId: track,
-      clip: { id: `bulk${i}`, assetId, start: { n: 5 + i, d: 1 }, duration: { n: 1, d: 1 }, sourceIn: { n: i % 4, d: 1 }, linkId: null, level: 1 },
+      clip: mediaClip(`bulk${i}`, assetId, 5 + i, 1, i % 4),
     }));
     controller.edit({ type: 'insertClips', items, mode: 'overwrite' }, 'history.add-clip');
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));

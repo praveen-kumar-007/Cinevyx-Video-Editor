@@ -2,7 +2,7 @@
 
 Status words: **done** (built and tested on that platform), **partial** (works with stated gaps,
 or built but not yet tested there), **none** (not started). M = planned milestone.
-Last updated: 2026-12-30 (Milestone 1 on Web and Windows; Android builds but is not device-tested).
+Last updated: 2026-12-30 (Milestone 1 done on Web and Windows; Milestone 2 in progress; Android builds but is not device-tested).
 
 Windows runs the same web build inside Electron. A Windows cell says "done" only when the packaged
 .exe passed its own test of that feature; otherwise it says "partial" even though the code is shared.
@@ -18,7 +18,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | **A. Editing** | | | | | |
 | Media import and library | 1 | done | done | partial | Video, audio and images; file picker and drag-and-drop; filmstrip and poster. Media is copied into app storage. Android: in the .apk, not yet run on a device |
 | Multiple video and audio tracks | 1 | done | partial | partial | Add tracks, layer video with opacity, hide, mute and lock. Windows: same build, layering not separately tested |
-| Text, sticker, effect, adjustment tracks | 2-3 | none | none | none | |
+| Text, sticker, effect, adjustment tracks | 2-3 | partial | partial | partial | Text tracks done. Sticker, effect and adjustment tracks not started |
 | Split, trim | 1 | done | partial | partial | Windows: split, undo, redo tested in the packaged .exe; drag trim tested on web only. Android: in the .apk, not yet run on a device |
 | Ripple, roll, slip, slide | 1 | partial | partial | partial | Ripple trim and ripple delete done and tested on web. Roll works with Alt-drag but has no automated interface test. Slip and slide: logic only, no interface yet |
 | Magnetic snapping | 1 | done | partial | partial | Clip edges, playhead and markers; tested by drag on web |
@@ -27,17 +27,17 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Compound clips | 2 | none | none | none | |
 | Multicam | 3 | none | none | none | |
 | Undo and redo for every edit | 1 | done | done | partial | Drags and batches undo as one step. Android: in the .apk, not yet run on a device |
-| Keyframes on every property | 2 | none | none | none | |
-| Bezier graph editor | 2 | none | none | none | |
+| Keyframes on every property | 2 | partial | partial | partial | Position, size, rotation, opacity and volume, with linear, hold and Bezier easing; survive split and trim. Text style and crop are not keyframable yet. Windows and Android: same build, not separately tested |
+| Bezier graph editor | 2 | none | none | none | Easing curves exist in the model; no graph editor interface yet |
 | Speed 0.1x to 100x | 2 | none | none | none | |
 | Speed curves | 2 | none | none | none | |
 | Reverse | 2 | none | none | none | |
 | Freeze frame | 2 | none | none | none | |
 | Smooth slow motion (frame interpolation) | 4 | none | none | none | |
-| Crop and transform | 2 | none | none | none | |
+| Crop and transform | 2 | partial | partial | partial | Position, size, rotation done (sliders, no on-canvas handles yet). Crop not started |
 | Masks | 2 | none | none | none | |
 | Blend modes | 2 | none | none | none | |
-| Picture-in-picture | 2 | partial | partial | partial | Layering and opacity work; position and scale come with transforms in Milestone 2 |
+| Picture-in-picture | 2 | done | partial | partial | Layer a clip on a second track, then size and position it. Windows and Android: same build, not separately tested |
 | Chroma key | 3 | none | none | none | |
 | Canvas 9:16, 16:9, 1:1, 4:5, custom | 1 | done | partial | partial | Presets and custom size; media is fitted inside the canvas |
 | Proxies | 1 | none | none | none | Moved to Milestone 2 |
@@ -58,11 +58,11 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Motion blur | 3 | none | none | none | |
 | Motion tracking for text and stickers | 3 | none | none | none | |
 | **C. Text and captions** | | | | | |
-| Text with stroke, shadow, glow, gradient | 2 | none | none | none | |
+| Text with stroke, shadow, glow, gradient | 2 | partial | partial | partial | Fill, outline, shadow, background box, alignment, 9 font families. Glow and gradient fill not started |
 | Curved text | 2 | none | none | none | |
 | Animated titles and text templates | 2 | none | none | none | |
-| Devanagari shaping, mixed Hindi-English | 2 | none | none | none | |
-| Bundled open-licence Hindi fonts | 2 | none | none | none | |
+| Devanagari shaping, mixed Hindi-English | 2 | done | partial | partial | Tested by measuring conjuncts and matras in rendered frames, in preview and export. Windows and Android: same build, not separately tested |
+| Bundled open-licence Hindi fonts | 2 | done | partial | partial | Nine OFL families covering Devanagari and Latin; available offline |
 | Automatic captions | 4 | none | none | none | |
 | Word-by-word highlighting | 4 | none | none | none | |
 | Caption translation | 4 | none | none | none | |
@@ -70,7 +70,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | SRT, VTT, ASS import and export | 4 | none | none | none | |
 | **D. Audio** | | | | | |
 | Waveforms | 1 | done | partial | partial | Computed in the worker, drawn on audio clips |
-| Fades and volume keyframes | 2 | partial | partial | partial | Per-clip volume only (verified in exported audio); fades and keyframes in Milestone 2 |
+| Fades and volume keyframes | 2 | partial | partial | partial | Volume keyframes done and verified in exported audio (6 dB at half fade). One-click fade handles not started |
 | Equaliser | 2 | none | none | none | |
 | Compressor and limiter | 2 | none | none | none | |
 | Loudness normalisation | 2 | none | none | none | |

@@ -76,7 +76,7 @@ export interface EngineReplies {
 /** One-way commands. */
 export type EngineCommand =
   | { type: 'setProject'; project: Project }
-  | { type: 'seek'; t: Rational }
+  | { type: 'seek'; t: Rational; seq: number }
   | { type: 'play'; playId: number; from: Rational; anchorEpochMs: number }
   | { type: 'anchor'; playId: number; anchorEpochMs: number }
   | { type: 'pause' }
@@ -87,7 +87,8 @@ export type ToWorker = ({ id: number } & EngineCall) | ({ id?: undefined } & Eng
 export type FromWorker =
   | { type: 'reply'; id: number; ok: true; value: unknown }
   | { type: 'reply'; id: number; ok: false; error: string; code?: string }
-  | { type: 'time'; timeUs: number }
+  /** Position report. Carries the seek it answers or the playback it belongs to, so stale ones can be dropped. */
+  | { type: 'time'; timeUs: number; seq?: number; playId?: number }
   | { type: 'audio'; playId: number; timestamp: number; sampleRate: number; channels: Float32Array[] }
   | { type: 'ended'; playId: number }
   | { type: 'exportProgress'; frame: number; totalFrames: number }

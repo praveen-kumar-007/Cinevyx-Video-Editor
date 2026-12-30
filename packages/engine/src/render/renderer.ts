@@ -4,6 +4,18 @@ import { WebGPURenderer, getGpuDevice } from './webgpu';
 export type RendererBackend = 'webgpu' | 'webgl2';
 export type Rotation = 0 | 90 | 180 | 270;
 
+/** Where a layer sits on the canvas, in units that do not depend on the render resolution. */
+export interface Placement {
+  /** Centre, as a fraction of the canvas (0.5, 0.5 is the middle). */
+  cx: number;
+  cy: number;
+  /** Size, as a fraction of canvas width and height. */
+  w: number;
+  h: number;
+  /** Degrees, clockwise. */
+  rotation: number;
+}
+
 export interface LayerDraw {
   source: VideoFrame | ImageBitmap | OffscreenCanvas;
   /** Size of the source as stored (before rotation). */
@@ -11,34 +23,42 @@ export interface LayerDraw {
   height: number;
   /** Clockwise rotation needed to display the source upright. */
   rotation: Rotation;
+  place: Placement;
   opacity: number;
+}
+
+/** Placement that fits a picture of the given displayed size inside the canvas, then applies the clip's transform. */
+export function fitPlacement(displayW: number, displayH: number, canvasW: number, canvasH: number, tr: { x: number; y: number; scale: number; rotation: number }): Placement {
+  const s = Math.min(canvasW / displayW, canvasH / displayH) * tr.scale;
+  return { cx: 0.5 + tr.x, cy: 0.5 + tr.y, w: (displayW * s) / canvasW, h: (displayH * s) / canvasH, rotation: tr.rotation };
 }
 
 export interface Renderer {
   readonly backend: RendererBackend;
   readonly canvas: OffscreenCanvas;
   resize(width: number, height: number): void;
-  /** Clears to black and draws the layers bottom to top, each fitted inside the canvas. */
+  /** Clears to black and draws the layers bottom to top. */
   render(layers: readonly LayerDraw[]): void;
   dispose(): void;
 }
 
-/** Clip-space rectangle and UV rotation that fit a rotated source inside the canvas ("contain"). */
-export function layerUniforms(layer: LayerDraw, canvasW: number, canvasH: number): { rect: [number, number, number, number]; uvm: [number, number, number, number] } {
-  const swap = layer.rotation === 90 || layer.rotation === 270;
-  const dispW = swap ? layer.height : layer.width;
-  const dispH = swap ? layer.width : layer.height;
-  const scale = Math.min(canvasW / dispW, canvasH / dispH);
-  const hw = (dispW * scale) / canvasW;
-  const hh = (dispH * scale) / canvasH;
-  // UV = R(-rotation) applied to the centred, y-down quad coordinate.
-  const uvm: Record<Rotation, [number, number, number, number]> = {
-    0: [1, 0, 0, 1],
-    90: [0, 1, -1, 0],
-    180: [-1, 0, 0, -1],
-    270: [0, -1, 1, 0],
-  };
-  return { rect: [0, 0, hw, hh], uvm: uvm[layer.rotation] };
+const UVM: Record<Rotation, [number, number, number, number]> = {
+  0: [1, 0, 0, 1],
+  90: [0, 1, -1, 0],
+  180: [-1, 0, 0, -1],
+  270: [0, -1, 1, 0],
+};
+
+/** The twelve floats the layer shader needs: matrix, translation + opacity, UV rotation. */
+export function layerUniforms(layer: LayerDraw, canvasW: number, canvasH: number): Float32Array {
+  const { cx, cy, w, h, rotation } = layer.place;
+  const rad = (rotation * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const aspect = canvasW / canvasH;
+  // Unit quad -> rotated rectangle in pixels (y down) -> clip space (y up).
+  const m = [w * cos, -w * sin * aspect, (h * sin) / aspect, h * cos];
+  return new Float32Array([...m, (cx - 0.5) * 2, -(cy - 0.5) * 2, layer.opacity, 0, ...UVM[layer.rotation]]);
 }
 
 /**

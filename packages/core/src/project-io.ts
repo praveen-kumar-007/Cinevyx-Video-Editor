@@ -1,4 +1,4 @@
-import { FORMAT_VERSION, type Id, type Project, type Track, newId } from './model';
+import { FORMAT_VERSION, type Id, type Project, type Track, defaultTransform, newId } from './model';
 import { FPS, type Rational } from './time';
 
 export function createProject(name: string, canvas = { width: 1920, height: 1080 }, frameRate: Rational = FPS.f30): Project {
@@ -26,7 +26,25 @@ export class ProjectFormatError extends Error {
 }
 
 /** Upgrades from version N to N+1. Index 0 upgrades version 1 files, and so on. */
-const MIGRATIONS: ((doc: Record<string, unknown>) => Record<string, unknown>)[] = [];
+const MIGRATIONS: ((doc: Record<string, unknown>) => Record<string, unknown>)[] = [
+  // 1 -> 2: clips gain a kind, a transform and an animatable volume; the single "level" is split
+  // into opacity (video tracks) and volume (audio tracks).
+  (doc) => ({
+    ...doc,
+    tracks: (doc['tracks'] as { kind: string; clips: Record<string, unknown>[] }[]).map((t) => ({
+      ...t,
+      clips: t.clips.map(({ level, ...c }) => {
+        const lvl = typeof level === 'number' ? level : 1;
+        return {
+          ...c,
+          kind: 'media',
+          transform: { ...defaultTransform(), opacity: { v: t.kind === 'video' ? lvl : 1 } },
+          volume: { v: t.kind === 'audio' ? lvl : 1 },
+        };
+      }),
+    })),
+  }),
+];
 
 export function serializeProject(p: Project): string {
   return JSON.stringify(p);
@@ -61,7 +79,7 @@ export function withFreshIds(p: Project): { project: Project; assetIds: Map<Id, 
     ...p,
     id: newId('p'),
     assets: Object.fromEntries(Object.values(p.assets).map((a) => [assetIds.get(a.id)!, { ...a, id: assetIds.get(a.id)! }])),
-    tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => ({ ...c, assetId: assetIds.get(c.assetId) ?? c.assetId })) })),
+    tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.kind === 'media' ? { ...c, assetId: assetIds.get(c.assetId) ?? c.assetId } : c)) })),
   };
   return { project, assetIds };
 }

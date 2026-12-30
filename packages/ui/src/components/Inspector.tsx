@@ -1,8 +1,10 @@
-import { type Command, type Rational, findClip, rat, toSeconds, toTimecode } from '@cinevyx/core';
+import { type AnimProp, type Clip, type Command, type Rational, type TextClip, type TextProps, clamp, clipEnd, evalAnim, findClip, hasKeys, keyAt, rat, sub, toSeconds, toTimecode } from '@cinevyx/core';
+import { FONT_FAMILIES } from '@cinevyx/engine';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { controller } from '../controller';
 import { type MessageKey, useT } from '../i18n';
 import { useProject, useStore } from '../store';
+import { IconButton } from './Icon';
 
 export const SHAPES: { key: MessageKey; ratio: string; width: number; height: number }[] = [
   { key: 'shape.16:9', ratio: '16:9', width: 1920, height: 1080 },
@@ -123,48 +125,150 @@ function ProjectSettings() {
   );
 }
 
+/** Slider for an animatable property. Shows the value at the playhead; the diamond adds or removes a keyframe there. */
+function PropSlider(props: { clip: Clip; prop: AnimProp; label: string; min: number; max: number; step: number; show: (v: number) => string; scale?: number }) {
+  const t = useT();
+  const time = useStore((s) => s.time);
+  const last = useRef<Command | null>(null);
+  const { clip, prop } = props;
+  const anim = prop === 'volume' ? (clip.kind === 'media' ? clip.volume : null) : clip.transform[prop];
+  if (!anim) return null;
+  const k = props.scale ?? 1;
+  const at = clamp(time, clip.start, clipEnd(clip));
+  const rel = sub(at, clip.start);
+  const value = evalAnim(anim, rel);
+  const keyed = !!keyAt(anim, rel);
+  const commit = () => {
+    if (last.current) controller.commitDraft(last.current, prop === 'volume' ? 'history.level' : 'history.transform');
+    last.current = null;
+  };
+  return (
+    <div className="flex items-end gap-1">
+      <Field label={`${props.label} · ${props.show(value)}`}>
+        <input
+          type="range"
+          className="cx-range"
+          data-testid={`prop-${prop}`}
+          min={props.min}
+          max={props.max}
+          step={props.step}
+          value={value * k}
+          onChange={(e) => {
+            last.current = { type: 'setProp', clipId: clip.id, prop, value: Number(e.target.value) / k, at: controller.propTime(clip.id) };
+            controller.setDraft(last.current);
+          }}
+          onPointerUp={commit}
+          onKeyUp={commit}
+          onBlur={commit}
+        />
+      </Field>
+      <IconButton icon={keyed ? 'key' : 'keyOff'} size={14} testId={`key-${prop}`} label={t('insp.key')} active={hasKeys(anim)} onClick={() => controller.toggleKey(clip.id, prop)} />
+    </div>
+  );
+}
+
+function TextSettings({ clip }: { clip: TextClip }) {
+  const t = useT();
+  const last = useRef<Command | null>(null);
+  const tx = clip.text;
+  const live = (patch: Partial<TextProps>) => {
+    last.current = { type: 'setText', clipId: clip.id, text: patch };
+    controller.setDraft(last.current);
+  };
+  const commit = () => {
+    if (last.current) controller.commitDraft(last.current, 'history.text');
+    last.current = null;
+  };
+  const now = (patch: Partial<TextProps>) => controller.edit({ type: 'setText', clipId: clip.id, text: patch }, 'history.text');
+  return (
+    <div className="flex flex-col gap-3" data-testid="text-settings">
+      <h3 className="cx-panel-title">{t('insp.text')}</h3>
+      <textarea data-testid="text-content" className="cx-textarea" rows={3} lang="hi" value={tx.content} onChange={(e) => live({ content: e.target.value })} onBlur={commit} />
+      <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+        <Field label={t('insp.font')}>
+          <select data-testid="text-font" className="cx-select" value={tx.font} onChange={(e) => now({ font: e.target.value })}>
+            {FONT_FAMILIES.map((f) => (
+              <option key={f} value={f}>{f}</option>
+            ))}
+          </select>
+        </Field>
+        <button type="button" className={`cx-chip px-3 font-bold ${tx.weight === 700 ? 'cx-chip-on' : ''}`} aria-pressed={tx.weight === 700} title={t('insp.bold')} onClick={() => now({ weight: tx.weight === 700 ? 400 : 700 })}>
+          B
+        </button>
+      </div>
+      <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+        <Field label={`${t('insp.textSize')} · ${Math.round(tx.size * 100)}%`}>
+          <input type="range" className="cx-range" data-testid="text-size" min={2} max={40} step={0.5} value={tx.size * 100} onChange={(e) => live({ size: Number(e.target.value) / 100 })} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+        </Field>
+        <input type="color" className="cx-color" aria-label={t('insp.color')} title={t('insp.color')} value={tx.color} onChange={(e) => live({ color: e.target.value })} onBlur={commit} />
+      </div>
+      <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+        <Field label={`${t('insp.outline')} · ${Math.round(tx.strokeWidth * 100)}%`}>
+          <input type="range" className="cx-range" min={0} max={30} step={1} value={tx.strokeWidth * 100} onChange={(e) => live({ strokeWidth: Number(e.target.value) / 100 })} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+        </Field>
+        <input type="color" className="cx-color" aria-label={t('insp.outline')} title={t('insp.outline')} value={tx.strokeColor} onChange={(e) => live({ strokeColor: e.target.value })} onBlur={commit} />
+      </div>
+      <div className="grid grid-cols-[1fr_auto] items-end gap-2">
+        <Field label={`${t('insp.shadow')} · ${Math.round(tx.shadowBlur * 100)}%`}>
+          <input type="range" className="cx-range" min={0} max={40} step={1} value={tx.shadowBlur * 100} onChange={(e) => live({ shadowBlur: Number(e.target.value) / 100, shadowOffset: Number(e.target.value) / 400 })} onPointerUp={commit} onKeyUp={commit} onBlur={commit} />
+        </Field>
+        <input type="color" className="cx-color" aria-label={t('insp.shadow')} title={t('insp.shadow')} value={tx.shadowColor} onChange={(e) => live({ shadowColor: e.target.value })} onBlur={commit} />
+      </div>
+      <div className="flex items-center gap-2">
+        <label className="flex flex-1 items-center gap-2 text-xs text-text">
+          <input type="checkbox" className="h-4 w-4 accent-accent" checked={!!tx.background} onChange={(e) => now({ background: e.target.checked ? '#000000' : '' })} />
+          {t('insp.box')}
+        </label>
+        {tx.background && <input type="color" className="cx-color" aria-label={t('insp.box')} value={tx.background} onChange={(e) => live({ background: e.target.value })} onBlur={commit} />}
+      </div>
+      <div className="grid grid-cols-3 gap-1" role="group" aria-label={t('insp.align')}>
+        {(['left', 'center', 'right'] as const).map((al) => (
+          <button key={al} type="button" className={`cx-chip ${tx.align === al ? 'cx-chip-on' : ''}`} aria-pressed={tx.align === al} onClick={() => now({ align: al })}>
+            {t(`insp.align.${al}`)}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 function ClipSettings() {
   const t = useT();
   const project = useProject()!;
   const selection = useStore((s) => s.selection);
-  const last = useRef<Command | null>(null);
   const hits = selection.map((id) => findClip(project, id)).filter((h): h is NonNullable<typeof h> => !!h);
   if (hits.length === 0) return null;
-  const { clip } = hits[0]!;
-  const asset = project.assets[clip.assetId];
-  const commit = () => {
-    if (last.current) controller.commitDraft(last.current, 'history.level');
-    last.current = null;
-  };
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const visual = hits.find((h) => h.track.kind !== 'audio');
+  const audible = hits.filter((h) => h.track.kind === 'audio');
+  const first = hits[0]!.clip;
+  const title = first.kind === 'text' ? first.text.content.split('\n')[0] : project.assets[first.assetId]?.name;
   return (
-    <div className="flex flex-col gap-3" data-testid="clip-settings">
-      <h3 className="cx-panel-title">{t('insp.clip')}</h3>
-      <p className="truncate text-xs font-medium text-text" title={asset?.name}>{asset?.name}</p>
-      {hits.length > 1 && <p className="text-[11px] text-muted">{t('insp.multi', { n: hits.length })}</p>}
+    <div className="flex flex-col gap-4" data-testid="clip-settings">
       <div>
-        <Row label={t('insp.start')}>{toTimecode(clip.start, project.frameRate)}</Row>
-        <Row label={t('insp.duration')}>{toTimecode(clip.duration, project.frameRate)}</Row>
-        <Row label={t('insp.source')}>{toSeconds(clip.sourceIn).toFixed(2)} s</Row>
+        <h3 className="cx-panel-title">{t('insp.clip')}</h3>
+        <p className="mt-2 truncate text-xs font-medium text-text" title={title}>{title}</p>
+        {hits.length > 1 && <p className="text-[11px] text-muted">{t('insp.multi', { n: hits.length })}</p>}
+        <div className="mt-1">
+          <Row label={t('insp.start')}>{toTimecode(first.start, project.frameRate)}</Row>
+          <Row label={t('insp.duration')}>{toTimecode(first.duration, project.frameRate)}</Row>
+          {first.kind === 'media' && <Row label={t('insp.source')}>{toSeconds(first.sourceIn).toFixed(2)} s</Row>}
+        </div>
       </div>
-      {hits.map(({ clip: c, track: tr }) => (
-        <Field key={c.id} label={`${t(tr.kind === 'video' ? 'insp.opacity' : 'insp.volume')} · ${tr.name} · ${Math.round(c.level * 100)}%`}>
-          <input
-            type="range"
-            className="cx-range"
-            data-testid={`level-${tr.kind}`}
-            min={0}
-            max={tr.kind === 'video' ? 100 : 200}
-            value={Math.round(c.level * 100)}
-            onChange={(e) => {
-              last.current = { type: 'setClip', clipId: c.id, level: Number(e.target.value) / 100 };
-              controller.setDraft(last.current);
-            }}
-            onPointerUp={commit}
-            onKeyUp={commit}
-            onBlur={commit}
-          />
-        </Field>
-      )).slice(0, 4)}
+      {visual?.clip.kind === 'text' && <TextSettings clip={visual.clip} />}
+      {visual && (
+        <div className="flex flex-col gap-2">
+          <h3 className="cx-panel-title">{t('insp.transform')}</h3>
+          <PropSlider clip={visual.clip} prop="x" label={t('insp.x')} min={-100} max={100} step={0.5} scale={100} show={(v) => `${Math.round(v * 100)}`} />
+          <PropSlider clip={visual.clip} prop="y" label={t('insp.y')} min={-100} max={100} step={0.5} scale={100} show={(v) => `${Math.round(-v * 100)}`} />
+          <PropSlider clip={visual.clip} prop="scale" label={t('insp.scale')} min={5} max={400} step={1} scale={100} show={pct} />
+          <PropSlider clip={visual.clip} prop="rotation" label={t('insp.rotation')} min={-180} max={180} step={1} show={(v) => `${Math.round(v)}°`} />
+          <PropSlider clip={visual.clip} prop="opacity" label={t('insp.opacity')} min={0} max={100} step={1} scale={100} show={pct} />
+        </div>
+      )}
+      {audible.slice(0, 2).map(({ clip, track }) => (
+        <PropSlider key={clip.id} clip={clip} prop="volume" label={`${t('insp.volume')} · ${track.name}`} min={0} max={200} step={1} scale={100} show={pct} />
+      ))}
     </div>
   );
 }

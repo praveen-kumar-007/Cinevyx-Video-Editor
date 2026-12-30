@@ -1,5 +1,5 @@
 import {
-  type Clip, type Command, type Id, type Project, type Rational, type Track, ZERO, add, clipEnd, findClip, fromSeconds, lt, max, projectDuration,
+  type Anim, type Clip, type Command, type Id, type Project, type Rational, type Track, ZERO, add, clipEnd, findClip, fromSeconds, lt, max, projectDuration,
   snap, snapPoints, snapToFrame, sub, toSeconds, withLinked,
 } from '@cinevyx/core';
 import { type PointerEvent as ReactPointerEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -10,7 +10,7 @@ import { IconButton } from './Icon';
 
 const HEADER_W = 104;
 const RULER_H = 26;
-const LANE_H: Record<Track['kind'], number> = { video: 58, audio: 44 };
+const LANE_H: Record<Track['kind'], number> = { video: 58, audio: 44, text: 34 };
 const SNAP_PX = 8;
 const MIN_ZOOM = 4;
 const MAX_ZOOM = 400;
@@ -37,7 +37,9 @@ function drawClip(canvas: HTMLCanvasElement, clip: Clip, ui: AssetUi | undefined
   if (!c) return;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, width, height);
+  if (clip.kind !== 'media') return;
   const sourceIn = toSeconds(clip.sourceIn);
+  const gain = clip.volume.v;
   if (kind === 'video' && ui?.sprite) {
     const tw = (ui.spriteTileW * height) / ui.spriteTileH;
     for (let x = Math.floor(from / tw) * tw; x < from + width; x += tw) {
@@ -56,7 +58,7 @@ function drawClip(canvas: HTMLCanvasElement, clip: Clip, ui: AssetUi | undefined
       const b1 = Math.max(b0 + 1, Math.floor(b0 + perPx));
       let peak = 0;
       for (let b = b0; b < b1 && b < ui.peaks.length; b++) if (b >= 0 && ui.peaks[b]! > peak) peak = ui.peaks[b]!;
-      const h = Math.max(1, peak * clip.level * (height - 6));
+      const h = Math.max(1, Math.min(1, peak * gain) * (height - 6));
       c.fillRect(x, mid - h / 2, 1, h);
     }
   }
@@ -93,12 +95,13 @@ const ClipView = memo(function ClipView({ clip, trackKind, name, ui, zoom, view,
     <div
       data-testid="clip"
       data-clip-id={clip.id}
-      className={`cx-clip ${trackKind === 'video' ? 'cx-clip-video' : 'cx-clip-audio'} ${selected ? 'cx-clip-selected' : ''} ${invalid ? 'cx-clip-invalid' : ''} ${ui?.status === 'offline' ? 'cx-clip-offline' : ''}`}
+      className={`cx-clip ${trackKind === 'video' ? 'cx-clip-video' : trackKind === 'audio' ? 'cx-clip-audio' : 'cx-clip-text'} ${selected ? 'cx-clip-selected' : ''} ${invalid ? 'cx-clip-invalid' : ''} ${ui?.status === 'offline' ? 'cx-clip-offline' : ''}`}
       style={{ left, width, height, top: 4 }}
       onPointerDown={(e) => onPointerDown(e, clip, 'move')}
     >
       {drawW > 0 && <canvas ref={canvas} className="pointer-events-none absolute top-0 h-full" style={{ left: from, width: drawW }} />}
       {width > 36 && <span className="cx-clip-label">{name}</span>}
+      {selected && keyTimes(clip).map((sec) => (sec >= 0 && sec * zoom <= width ? <span key={sec} data-testid="key-dot" className="cx-key-dot" style={{ left: sec * zoom }} /> : null))}
       {!locked && width > 14 && (
         <>
           <span className="cx-clip-handle left-0" data-testid="trim-start" onPointerDown={(e) => onPointerDown(e, clip, 'trim-start')} />
@@ -110,6 +113,13 @@ const ClipView = memo(function ClipView({ clip, trackKind, name, ui, zoom, view,
 });
 
 type DragMode = 'move' | 'trim-start' | 'trim-end';
+
+/** Clip-relative times (seconds) of every keyframe on a clip, without duplicates. */
+function keyTimes(clip: Clip): number[] {
+  const tr = clip.transform;
+  const anims: Anim[] = [tr.x, tr.y, tr.scale, tr.rotation, tr.opacity, ...(clip.kind === 'media' ? [clip.volume] : [])];
+  return [...new Set(anims.flatMap((a) => (a.keys ?? []).map((k) => toSeconds(k.t))))];
+}
 
 /** Builds the command for the drag in progress, with snapping. Pure: always starts from `base`. */
 function buildDragCommand(
@@ -333,7 +343,8 @@ export function Timeline() {
   if (!project) return null;
   const durationSec = toSeconds(projectDuration(project));
   const contentW = Math.max(view.width - HEADER_W, (durationSec + 8) * zoom);
-  const rows = [...project.tracks.filter((tr) => tr.kind === 'video').reverse(), ...project.tracks.filter((tr) => tr.kind === 'audio')];
+  // Top to bottom: what is drawn on top first (text, then video tracks from the top one down), then sound.
+  const rows = [...project.tracks.filter((tr) => tr.kind !== 'audio').reverse(), ...project.tracks.filter((tr) => tr.kind === 'audio')];
   const empty = project.tracks.every((tr) => tr.clips.length === 0);
   const step = TICK_STEPS.find((s) => s * zoom >= 72) ?? 600;
   const firstTick = Math.floor(view.left / zoom / step) * step;
@@ -418,8 +429,8 @@ export function Timeline() {
                       key={clip.id}
                       clip={clip}
                       trackKind={track.kind}
-                      name={project.assets[clip.assetId]?.name ?? ''}
-                      ui={assetUi[clip.assetId]}
+                      name={clip.kind === 'text' ? clip.text.content.split('\n')[0]! : (project.assets[clip.assetId]?.name ?? '')}
+                      ui={clip.kind === 'media' ? assetUi[clip.assetId] : undefined}
                       zoom={zoom}
                       view={view}
                       selected={selection.includes(clip.id)}

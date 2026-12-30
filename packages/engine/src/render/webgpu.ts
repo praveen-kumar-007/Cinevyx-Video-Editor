@@ -109,9 +109,8 @@ export class WebGPURenderer implements Renderer {
           ],
         });
       }
-      device.queue.copyExternalImageToTexture({ source: layer.source }, { texture: s.texture }, [layer.width, layer.height]);
-      const u = layerUniforms(layer, this.canvas.width, this.canvas.height);
-      device.queue.writeBuffer(s.uniform, 0, new Float32Array([...u.rect, ...u.uvm, layer.opacity, 0, 0, 0]));
+      device.queue.copyExternalImageToTexture({ source: layer.source }, { texture: s.texture, premultipliedAlpha: true }, [layer.width, layer.height]);
+      device.queue.writeBuffer(s.uniform, 0, layerUniforms(layer, this.canvas.width, this.canvas.height) as Float32Array<ArrayBuffer>);
     });
 
     const encoder = device.createCommandEncoder();

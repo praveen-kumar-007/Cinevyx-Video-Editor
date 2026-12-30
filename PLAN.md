@@ -58,13 +58,18 @@ Things only you can provide:
 | Audio | Web Audio + AudioWorklet | browser | n/a |
 | Database | @sqlite.org/sqlite-wasm on OPFS | 3.55 | Apache-2.0 wrapper, SQLite public domain |
 | Local AI | onnxruntime-web, @huggingface/transformers | 1.31, 4.4 | MIT, Apache-2.0 |
-| Text shaping | harfbuzzjs (Devanagari) | 1.6 | MIT |
+| Text shaping | The browser engine's own shaper (HarfBuzz inside Chromium), via canvas text in the worker | n/a | n/a |
 | PWA | vite-plugin-pwa (Workbox) | 2.0 | MIT |
 | Windows | Electron, electron-builder | 45, 26 | MIT |
 | Android | Capacitor + Kotlin plugins (Media3) | 9.2 | MIT, Apache-2.0 |
 | Tests | Vitest, Playwright | 5.1, 1.66 | MIT, Apache-2.0 |
 
 ### Changes from the brief, and why
+
+0. **Text shaping uses the browser's shaper, not a bundled HarfBuzz.** All three platforms are
+   Chromium, whose canvas text already runs HarfBuzz. Drawing titles with canvas text inside the
+   engine worker gives correct Devanagari with far less code, and preview and export share it.
+   Tests check conjuncts and matras by measuring rendered glyphs.
 
 1. **ffmpeg.wasm is not bundled by default.** The published `@ffmpeg/core` is GPL-2.0-or-later,
    which conflicts with the "commercial-use licences only" rule and with the LGPL choice.

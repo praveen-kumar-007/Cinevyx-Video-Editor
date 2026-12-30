@@ -1,4 +1,4 @@
-import { type Id, type Project, toSeconds } from '@cinevyx/core';
+import { type Id, type Project, evalAnim, rat, sub, toSeconds } from '@cinevyx/core';
 import type { AudioSample, AudioSampleSink } from 'mediabunny';
 import type { MediaReader } from '../media/reader';
 import { MIX_RATE } from '../protocol';
@@ -74,8 +74,8 @@ class ClipAudio {
     }
   }
 
-  /** Adds the next `n` output frames, scaled by `gain`, into the mix buffers at `offset`. */
-  async readInto(outL: Float32Array, outR: Float32Array, offset: number, n: number, gain: number): Promise<void> {
+  /** Adds the next `n` output frames into the mix buffers at `offset`, with gain ramping from `gain0` to `gain1`. */
+  async readInto(outL: Float32Array, outR: Float32Array, offset: number, n: number, gain0: number, gain1: number): Promise<void> {
     const ratio = this.srcRate / MIX_RATE;
     const base = this.startSec * this.srcRate;
     const lastPos = base + (this.produced + n - 1) * ratio;
@@ -87,6 +87,7 @@ class ClipAudio {
       if (i < 0 || i >= bufLen) continue;
       const f = pos - i;
       const j = i + 1 < bufLen ? i + 1 : i;
+      const gain = gain0 + ((gain1 - gain0) * k) / n;
       outL[offset + k]! += (left[i]! * (1 - f) + left[j]! * f) * gain;
       outR[offset + k]! += (right[i]! * (1 - f) + right[j]! * f) * gain;
     }
@@ -135,6 +136,7 @@ export class Mixer {
     for (const track of p.tracks) {
       if (track.kind !== 'audio' || track.muted) continue;
       for (const clip of track.clips) {
+        if (clip.kind !== 'media') continue;
         const cs = Math.round(toSeconds(clip.start) * MIX_RATE);
         const ce = Math.round(toSeconds(clip.start) * MIX_RATE + toSeconds(clip.duration) * MIX_RATE);
         if (ce <= start) continue;
@@ -155,7 +157,10 @@ export class Mixer {
           this.clips.set(clip.id, entry);
         }
         entry.nextFrame = from + count;
-        jobs.push(entry.reader.readInto(outL, outR, from - start, count, clip.level));
+        // Volume keyframes: evaluated at both ends of the chunk and ramped in between, so fades are smooth.
+        const g0 = Math.max(0, evalAnim(clip.volume, sub(rat(from, MIX_RATE), clip.start)));
+        const g1 = Math.max(0, evalAnim(clip.volume, sub(rat(from + count, MIX_RATE), clip.start)));
+        jobs.push(entry.reader.readInto(outL, outR, from - start, count, g0, g1));
       }
     }
     await Promise.all(jobs);

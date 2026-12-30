@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { type Command, EditError, applyCommand } from './commands';
 import { canRedo, canUndo, createHistory, execute, redo, undo } from './history';
-import type { Asset, Clip, Project } from './model';
+import { type Asset, type Clip, type Project, makeMediaClip, makeTextClip } from './model';
+import { evalAnim } from './anim';
+import { createTrack } from './project-io';
 import { createProject, parseProject, serializeProject } from './project-io';
 import { clipAt, clipEnd, findClip, projectDuration, snap, snapPoints, sourceTime, withLinked } from './timeline';
-import { type Rational, rat, toSeconds } from './time';
+import { type Rational, rat, sub, toSeconds } from './time';
 
 const asset = (id: string, seconds: number, kind: Asset['kind'] = 'video'): Asset => ({
   id,
@@ -16,9 +18,8 @@ const asset = (id: string, seconds: number, kind: Asset['kind'] = 'video'): Asse
   audio: kind === 'image' ? null : { sampleRate: 48000, channels: 2, codec: 'aac' },
 });
 
-const clip = (id: string, assetId: string, start: number, duration: number, sourceIn = 0, linkId: string | null = null): Clip => ({
-  id, assetId, start: rat(start), duration: rat(duration), sourceIn: rat(sourceIn), linkId, level: 1,
-});
+const clip = (id: string, assetId: string, start: number, duration: number, sourceIn = 0, linkId: string | null = null): Clip =>
+  makeMediaClip({ id, assetId, start: rat(start), duration: rat(duration), sourceIn: rat(sourceIn), linkId });
 
 /** V1: a[0..4) b[4..10) c[12..15)   A1: a's audio [0..4) linked */
 function fixture(): { p: Project; v: string; a: string } {
@@ -39,7 +40,7 @@ function fixture(): { p: Project; v: string; a: string } {
   return { p, v, a };
 }
 
-const layout = (p: Project, trackIndex = 0) => p.tracks[trackIndex]!.clips.map((c) => `${c.id.length > 3 ? '*' : c.id}:${toSeconds(c.start)}-${toSeconds(clipEnd(c))}@${toSeconds(c.sourceIn)}`).join(' ');
+const layout = (p: Project, trackIndex = 0) => p.tracks[trackIndex]!.clips.map((c) => `${c.id.length > 3 ? '*' : c.id}:${toSeconds(c.start)}-${toSeconds(clipEnd(c))}@${c.kind === 'media' ? toSeconds(c.sourceIn) : 'text'}`).join(' ');
 const run = (p: Project, cmd: Command) => applyCommand(p, cmd);
 const S = (n: number, d = 1): Rational => rat(n, d);
 
@@ -50,7 +51,8 @@ describe('timeline queries', () => {
     expect(clipAt(p.tracks[0]!, S(4))?.id).toBe('b');
     expect(clipAt(p.tracks[0]!, S(11))).toBeNull();
     expect(clipAt(p.tracks[0]!, S(15))).toBeNull();
-    expect(toSeconds(sourceTime(findClip(p, 'b')!.clip, S(6)))).toBe(7);
+    const b = findClip(p, 'b')!.clip;
+    expect(b.kind === 'media' && toSeconds(sourceTime(b, S(6)))).toBe(7);
     expect(withLinked(p, ['a']).sort()).toEqual(['a', 'aa']);
   });
 
@@ -191,6 +193,79 @@ describe('split and delete', () => {
   });
 });
 
+describe('keyframes and text', () => {
+  const opacityAt = (p: Project, id: string, n: number, d = 1) => {
+    const c = findClip(p, id)!.clip;
+    return evalAnim(c.transform.opacity, sub(S(n, d), c.start));
+  };
+
+  it('a property without keys is a constant; keys animate it with easing', () => {
+    let { p } = fixture();
+    p = run(p, { type: 'setProp', clipId: 'b', prop: 'opacity', value: 0.5, at: S(4) });
+    expect(opacityAt(p, 'b', 4)).toBe(0.5);
+    expect(opacityAt(p, 'b', 9)).toBe(0.5);
+    // Key at 4 s (value 0.5), then a second key at 6 s set to 1: a two-second fade.
+    p = run(p, { type: 'toggleKey', clipId: 'b', prop: 'opacity', at: S(4) });
+    p = run(p, { type: 'setProp', clipId: 'b', prop: 'opacity', value: 1, at: S(6) });
+    expect(findClip(p, 'b')!.clip.transform.opacity.keys).toHaveLength(2);
+    expect(opacityAt(p, 'b', 4)).toBe(0.5);
+    expect(opacityAt(p, 'b', 5)).toBeCloseTo(0.75, 10);
+    expect(opacityAt(p, 'b', 6)).toBe(1);
+    expect(opacityAt(p, 'b', 9)).toBe(1);
+    // Ease-in: slower at first, so below the straight line at the midpoint.
+    const eased = run(p, { type: 'setEase', clipId: 'b', prop: 'opacity', at: S(4), ease: [0.42, 0, 1, 1] });
+    expect(opacityAt(eased, 'b', 5)).toBeLessThan(0.7);
+    const held = run(p, { type: 'setEase', clipId: 'b', prop: 'opacity', at: S(4), ease: 'hold' });
+    expect(opacityAt(held, 'b', 59, 10)).toBe(0.5);
+    // Removing both keys returns a constant.
+    let q = run(p, { type: 'toggleKey', clipId: 'b', prop: 'opacity', at: S(4) });
+    q = run(q, { type: 'toggleKey', clipId: 'b', prop: 'opacity', at: S(6) });
+    expect(findClip(q, 'b')!.clip.transform.opacity).toEqual({ v: 1 });
+  });
+
+  it('splitting and trimming keep the animation on the same pictures', () => {
+    let { p } = fixture();
+    p = run(p, { type: 'setProp', clipId: 'b', prop: 'opacity', value: 0, at: S(4), key: true });
+    p = run(p, { type: 'setProp', clipId: 'b', prop: 'opacity', value: 1, at: S(8), key: true });
+    p = run(p, { type: 'setEase', clipId: 'b', prop: 'opacity', at: S(4), ease: [0.42, 0, 0.58, 1] });
+    const whole = [opacityAt(p, 'b', 5), opacityAt(p, 'b', 6), opacityAt(p, 'b', 7), opacityAt(p, 'b', 15, 2)];
+    const split = run(p, { type: 'splitClips', clipIds: ['b'], at: S(6) });
+    const right = split.tracks[0]!.clips[2]!.id;
+    expect(opacityAt(split, 'b', 5)).toBeCloseTo(whole[0]!, 12);
+    expect([opacityAt(split, right, 6), opacityAt(split, right, 7), opacityAt(split, right, 15, 2)]).toEqual([whole[1], whole[2], whole[3]]);
+    const trimmed = run(p, { type: 'trimClip', clipId: 'b', edge: 'start', to: S(5), mode: 'normal' });
+    expect(opacityAt(trimmed, 'b', 6)).toBeCloseTo(whole[1]!, 12);
+    // Ripple trim moves the clip's content earlier on the timeline by one second.
+    const rippled = run(p, { type: 'trimClip', clipId: 'b', edge: 'start', to: S(5), mode: 'ripple' });
+    expect(opacityAt(rippled, 'b', 5)).toBeCloseTo(whole[1]!, 12);
+  });
+
+  it('text clips live on text tracks, trim freely and take style changes', () => {
+    let { p } = fixture();
+    const track = createTrack('text', 'T1');
+    p = run(p, { type: 'addTrack', track });
+    const title = makeTextClip({ id: 't', start: S(2), duration: S(3), content: 'नमस्ते दुनिया' });
+    p = run(p, { type: 'insertClips', mode: 'overwrite', items: [{ trackId: track.id, clip: title }] });
+    expect(() => run(p, { type: 'insertClips', mode: 'overwrite', items: [{ trackId: p.tracks[0]!.id, clip: { ...title, id: 't2' } }] })).toThrow(/does not fit/);
+    expect(() => run(p, { type: 'insertClips', mode: 'overwrite', items: [{ trackId: track.id, clip: clip('m', 'A', 9, 1) }] })).toThrow(/does not fit/);
+    p = run(p, { type: 'trimClip', clipId: 't', edge: 'end', to: S(60), mode: 'normal' });
+    p = run(p, { type: 'trimClip', clipId: 't', edge: 'start', to: S(0), mode: 'normal' });
+    expect(layout(p, 2)).toBe('t:0-60@text');
+    p = run(p, { type: 'setText', clipId: 't', text: { color: '#ffcc00', size: 0.1 } });
+    p = run(p, { type: 'splitClips', clipIds: ['t'], at: S(30) });
+    const pieces = p.tracks[2]!.clips;
+    expect(pieces).toHaveLength(2);
+    expect(pieces.every((c) => c.kind === 'text' && c.text.content === 'नमस्ते दुनिया' && c.text.color === '#ffcc00')).toBe(true);
+  });
+
+  it('volume belongs to media clips only', () => {
+    const { p } = fixture();
+    const q = run(p, { type: 'setProp', clipId: 'aa', prop: 'volume', value: 0.25, at: S(0) });
+    const c = findClip(q, 'aa')!.clip;
+    expect(c.kind === 'media' && c.volume.v).toBe(0.25);
+  });
+});
+
 describe('history', () => {
   it('undoes and redoes, and a batch is one step', () => {
     const { p } = fixture();
@@ -228,6 +303,22 @@ describe('history', () => {
 });
 
 describe('project file', () => {
+  it('upgrades a version 1 project: level becomes opacity on video and volume on audio', () => {
+    const v1 = {
+      formatVersion: 1, id: 'p', name: 'old', canvas: { width: 1920, height: 1080 }, frameRate: { n: 30, d: 1 }, assets: {}, markers: [],
+      tracks: [
+        { id: 'v', kind: 'video', name: 'V1', muted: false, locked: false, hidden: false, clips: [{ id: 'c1', assetId: 'A', start: { n: 0, d: 1 }, duration: { n: 2, d: 1 }, sourceIn: { n: 0, d: 1 }, linkId: null, level: 0.5 }] },
+        { id: 'a', kind: 'audio', name: 'A1', muted: false, locked: false, hidden: false, clips: [{ id: 'c2', assetId: 'A', start: { n: 0, d: 1 }, duration: { n: 2, d: 1 }, sourceIn: { n: 0, d: 1 }, linkId: null, level: 1.5 }] },
+      ],
+    };
+    const p = parseProject(JSON.stringify(v1));
+    expect(p.formatVersion).toBe(2);
+    const [c1, c2] = [p.tracks[0]!.clips[0]!, p.tracks[1]!.clips[0]!];
+    expect(c1.kind === 'media' && [c1.transform.opacity.v, c1.volume.v]).toEqual([0.5, 1]);
+    expect(c2.kind === 'media' && [c2.transform.opacity.v, c2.volume.v]).toEqual([1, 1.5]);
+    expect('level' in c1).toBe(false);
+  });
+
   it('round-trips exactly and rejects foreign or newer files', () => {
     const { p } = fixture();
     expect(parseProject(serializeProject(p))).toEqual(p);

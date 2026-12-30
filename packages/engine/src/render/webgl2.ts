@@ -16,7 +16,7 @@ export class WebGL2Renderer implements Renderer {
   private readonly program: WebGLProgram;
   private readonly vao: WebGLVertexArrayObject;
   private readonly textures: WebGLTexture[] = [];
-  private readonly loc: { rect: WebGLUniformLocation; uvm: WebGLUniformLocation; opacity: WebGLUniformLocation; tex: WebGLUniformLocation };
+  private readonly loc: { m: WebGLUniformLocation; t: WebGLUniformLocation; uvm: WebGLUniformLocation; tex: WebGLUniformLocation };
 
   constructor(readonly canvas: OffscreenCanvas) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, premultipliedAlpha: true, powerPreference: 'high-performance' });
@@ -30,9 +30,9 @@ export class WebGL2Renderer implements Renderer {
     this.program = program;
     this.vao = gl.createVertexArray()!;
     this.loc = {
-      rect: gl.getUniformLocation(program, 'u_rect')!,
+      m: gl.getUniformLocation(program, 'u_m')!,
+      t: gl.getUniformLocation(program, 'u_t')!,
       uvm: gl.getUniformLocation(program, 'u_uvm')!,
-      opacity: gl.getUniformLocation(program, 'u_opacity')!,
       tex: gl.getUniformLocation(program, 'u_tex')!,
     };
   }
@@ -51,6 +51,7 @@ export class WebGL2Renderer implements Renderer {
     gl.bindVertexArray(this.vao);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
     gl.activeTexture(gl.TEXTURE0);
     gl.uniform1i(this.loc.tex, 0);
     layers.forEach((layer, i) => {
@@ -68,9 +69,9 @@ export class WebGL2Renderer implements Renderer {
       }
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, layer.source);
       const u = layerUniforms(layer, this.canvas.width, this.canvas.height);
-      gl.uniform4f(this.loc.rect, ...u.rect);
-      gl.uniform4f(this.loc.uvm, ...u.uvm);
-      gl.uniform1f(this.loc.opacity, layer.opacity);
+      gl.uniform4fv(this.loc.m, u.subarray(0, 4));
+      gl.uniform4fv(this.loc.t, u.subarray(4, 8));
+      gl.uniform4fv(this.loc.uvm, u.subarray(8, 12));
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     });
     gl.flush();

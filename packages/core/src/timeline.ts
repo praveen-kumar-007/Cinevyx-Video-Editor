@@ -1,4 +1,4 @@
-import type { Clip, Id, Project, Track } from './model';
+import type { Clip, Id, MediaClip, Project, Track } from './model';
 import { type Rational, ZERO, add, gt, gte, lt, lte, max, min, sub } from './time';
 
 /** Read-only helpers over a project. None of these change anything. */
@@ -38,7 +38,7 @@ export function clipAt(track: Track, t: Rational): Clip | null {
 }
 
 /** Source time shown by `clip` at timeline time `t`. */
-export function sourceTime(clip: Clip, t: Rational): Rational {
+export function sourceTime(clip: MediaClip, t: Rational): Rational {
   return add(clip.sourceIn, sub(t, clip.start));
 }
 
@@ -91,14 +91,14 @@ export function trimLimits(p: Project, clipId: Id): { minStart: Rational; maxEnd
   const hit = findClip(p, clipId);
   if (!hit) return null;
   const { track, clip, clipIndex } = hit;
-  const asset = p.assets[clip.assetId];
+  const asset = clip.kind === 'media' ? p.assets[clip.assetId] : undefined;
   const prev = track.clips[clipIndex - 1];
   const next = track.clips[clipIndex + 1];
   // Start can move left until the source runs out or the previous clip is reached.
-  let minStart = max(ZERO, sub(clip.start, clip.sourceIn));
+  let minStart = clip.kind === 'media' ? max(ZERO, sub(clip.start, clip.sourceIn)) : ZERO;
   if (prev) minStart = max(minStart, clipEnd(prev));
   // End can move right until the source ends (images have no limit) or the next clip begins.
-  let maxEnd: Rational | null = asset && asset.kind !== 'image' ? add(clip.start, sub(asset.duration, clip.sourceIn)) : null;
+  let maxEnd: Rational | null = clip.kind === 'media' && asset && asset.kind !== 'image' ? add(clip.start, sub(asset.duration, clip.sourceIn)) : null;
   if (next) maxEnd = maxEnd ? min(maxEnd, next.start) : next.start;
   return { minStart, maxEnd: maxEnd ?? add(clipEnd(clip), { n: 86400, d: 1 }) };
 }

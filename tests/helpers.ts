@@ -60,7 +60,7 @@ export interface ClipInfo {
 export function clips(page: Page): Promise<ClipInfo[]> {
   return app(page, ({ useStore }) =>
     useStore.getState().history.present.tracks.flatMap((t: any) =>
-      t.clips.map((c: any) => ({ id: c.id, track: t.name, kind: t.kind, start: c.start.n / c.start.d, duration: c.duration.n / c.duration.d, sourceIn: c.sourceIn.n / c.sourceIn.d })),
+      t.clips.map((c: any) => ({ id: c.id, track: t.name, kind: t.kind, start: c.start.n / c.start.d, duration: c.duration.n / c.duration.d, sourceIn: c.sourceIn ? c.sourceIn.n / c.sourceIn.d : 0 })),
     ),
   );
 }

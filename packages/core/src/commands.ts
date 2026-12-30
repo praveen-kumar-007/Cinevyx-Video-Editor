@@ -1,4 +1,5 @@
-import { type Asset, type Clip, type Id, type Marker, type Project, type Track, newId } from './model';
+import { removeKey, setEase, setValue, shiftKeys, evalAnim, keyAt } from './anim';
+import { type Anim, type AnimProp, type Asset, type Clip, type Ease, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
 import { clipEnd, findClip } from './timeline';
 import { type Rational, ZERO, add, clamp, cmp, div, eq, gt, gte, lt, lte, max, min, rat, sub } from './time';
 
@@ -22,7 +23,13 @@ export type Command =
   | { type: 'slideClip'; clipId: Id; delta: Rational }
   | { type: 'splitClips'; clipIds: Id[]; at: Rational }
   | { type: 'deleteClips'; clipIds: Id[]; ripple: boolean }
-  | { type: 'setClip'; clipId: Id; level?: number; linkId?: Id | null }
+  | { type: 'setLink'; clipId: Id; linkId: Id | null }
+  /** Sets an animatable property. If it has keyframes (or `key` is true) the value is written as a key at `at`. */
+  | { type: 'setProp'; clipId: Id; prop: AnimProp; value: number; at: Rational; key?: boolean }
+  /** Adds a keyframe at `at` holding the current value, or removes the one that is there. */
+  | { type: 'toggleKey'; clipId: Id; prop: AnimProp; at: Rational }
+  | { type: 'setEase'; clipId: Id; prop: AnimProp; at: Rational; ease: Ease }
+  | { type: 'setText'; clipId: Id; text: Partial<TextProps> }
   | { type: 'addMarker'; marker: Marker }
   | { type: 'updateMarker'; markerId: Id; time?: Rational; label?: string; color?: string }
   | { type: 'removeMarker'; markerId: Id }
@@ -58,10 +65,39 @@ function requireClip(p: Project, clipId: Id) {
   return hit;
 }
 
-function assetKindFits(asset: Asset | undefined, track: Track): boolean {
-  if (!asset) return false;
+function clipFits(p: Project, clip: Clip, track: Track): boolean {
+  if (clip.kind === 'text') return track.kind === 'text';
+  const asset: Asset | undefined = p.assets[clip.assetId];
+  if (!asset || track.kind === 'text') return false;
   return track.kind === 'audio' ? asset.audio !== null : asset.kind !== 'audio';
 }
+
+function getAnim(clip: Clip, prop: AnimProp): Anim | null {
+  if (prop === 'volume') return clip.kind === 'media' ? clip.volume : null;
+  return clip.transform[prop];
+}
+
+function withAnim(clip: Clip, prop: AnimProp, anim: Anim): Clip {
+  if (prop === 'volume') return clip.kind === 'media' ? { ...clip, volume: anim } : clip;
+  return { ...clip, transform: { ...clip.transform, [prop]: anim } };
+}
+
+function mapAnims(clip: Clip, fn: (a: Anim) => Anim): Clip {
+  const tr = clip.transform;
+  const transform = { x: fn(tr.x), y: fn(tr.y), scale: fn(tr.scale), rotation: fn(tr.rotation), opacity: fn(tr.opacity) };
+  return clip.kind === 'media' ? { ...clip, transform, volume: fn(clip.volume) } : { ...clip, transform };
+}
+
+/**
+ * Removes `d` from the front of a clip (or restores it when negative): it starts later, is
+ * shorter, reads later in its source, and its keyframes stay on the same pictures.
+ */
+function cutHead(clip: Clip, d: Rational): Clip {
+  const moved = mapAnims({ ...clip, start: add(clip.start, d), duration: sub(clip.duration, d) }, (a) => shiftKeys(a, d));
+  return moved.kind === 'media' ? { ...moved, sourceIn: add(moved.sourceIn, d) } : moved;
+}
+
+const sourceInOf = (clip: Clip): Rational => (clip.kind === 'media' ? clip.sourceIn : ZERO);
 
 /** Removes everything in [start, end) from a list of clips: trims, splits or drops what overlaps. */
 function carve(clips: readonly Clip[], start: Rational, end: Rational): Clip[] {
@@ -74,9 +110,8 @@ function carve(clips: readonly Clip[], start: Rational, end: Rational): Clip[] {
     }
     if (lt(c.start, start)) out.push({ ...c, duration: sub(start, c.start) });
     if (gt(cEnd, end)) {
-      const cut = sub(end, c.start);
       // If both sides survive, the right side is a new clip.
-      out.push({ ...c, id: lt(c.start, start) ? newId('c') : c.id, start: end, duration: sub(cEnd, end), sourceIn: add(c.sourceIn, cut) });
+      out.push({ ...cutHead(c, sub(end, c.start)), id: lt(c.start, start) ? newId('c') : c.id });
     }
   }
   return out;
@@ -97,8 +132,8 @@ function insertClips(p: Project, items: { trackId: Id; clip: Clip }[], mode: 'ov
     const track = p.tracks.find((t) => t.id === trackId);
     if (!track) throw new EditError('not-found', `Track ${trackId} not found`);
     if (track.locked) throw new EditError('locked', `Track "${track.name}" is locked`);
-    if (!assetKindFits(p.assets[clip.assetId], track)) throw new EditError('wrong-track-kind', 'That media does not fit on this kind of track');
-    if (lt(clip.start, ZERO) || lte(clip.duration, ZERO) || lt(clip.sourceIn, ZERO)) throw new EditError('invalid', 'Clip has an invalid position or length');
+    if (!clipFits(p, clip, track)) throw new EditError('wrong-track-kind', 'That clip does not fit on this kind of track');
+    if (lt(clip.start, ZERO) || lte(clip.duration, ZERO) || lt(sourceInOf(clip), ZERO)) throw new EditError('invalid', 'Clip has an invalid position or length');
     p = mapTrack(p, trackId, (t) => {
       let clips: Clip[];
       if (mode === 'ripple') {
@@ -137,14 +172,15 @@ function moveClips(p: Project, moves: { clipId: Id; trackId: Id; start: Rational
 
 function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, mode: 'normal' | 'ripple' | 'roll'): Project {
   const { track, clip, clipIndex } = requireClip(p, clipId);
-  const asset = p.assets[clip.assetId];
+  const asset = clip.kind === 'media' ? p.assets[clip.assetId] : undefined;
   const minDur = minClipDuration(p);
   const prev = track.clips[clipIndex - 1];
   const next = track.clips[clipIndex + 1];
   const end = clipEnd(clip);
-  // How far the source allows each edge to go (images are unlimited to the right).
-  const sourceMinStart = max(ZERO, sub(clip.start, clip.sourceIn));
-  const sourceMaxEnd = asset && asset.kind !== 'image' ? add(clip.start, sub(asset.duration, clip.sourceIn)) : null;
+  // How far the source allows each edge to go (text and images are unlimited).
+  const limited = clip.kind === 'media' && !!asset && asset.kind !== 'image';
+  const sourceMinStart = limited ? max(ZERO, sub(clip.start, clip.sourceIn)) : ZERO;
+  const sourceMaxEnd = limited ? add(clip.start, sub(asset!.duration, sourceInOf(clip))) : null;
   const replace = (clips: Clip[]) => mapTrack(p, track.id, (t) => ({ ...t, clips: clips.sort(byStart) }));
   const others = track.clips.filter((c) => c.id !== clip.id);
 
@@ -152,7 +188,8 @@ function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, m
     let hi = sourceMaxEnd;
     if (mode === 'roll' && next && eq(next.start, end)) {
       // Roll: the cut between this clip and the next moves; total length stays the same.
-      const nextLimitLeft = sub(next.start, next.sourceIn);
+      const nextAsset = next.kind === 'media' ? p.assets[next.assetId] : undefined;
+      const nextLimitLeft = next.kind === 'media' && nextAsset?.kind !== 'image' ? sub(next.start, next.sourceIn) : ZERO;
       const lo = max(add(clip.start, minDur), nextLimitLeft);
       const rollHi = sub(clipEnd(next), minDur);
       const newEnd = clamp(to, lo, hi ? min(hi, rollHi) : rollHi);
@@ -160,7 +197,7 @@ function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, m
       return replace([
         ...others.filter((c) => c.id !== next.id),
         { ...clip, duration: sub(newEnd, clip.start) },
-        { ...next, start: newEnd, duration: sub(next.duration, d), sourceIn: add(next.sourceIn, d) },
+        cutHead(next, d),
       ]);
     }
     if (mode !== 'ripple' && next) hi = hi ? min(hi, next.start) : next.start;
@@ -177,19 +214,22 @@ function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, m
   }
   if (mode === 'ripple') {
     // The clip stays where it is; its head is cut or restored and everything after closes up.
-    const d = clamp(sub(to, clip.start), sub(ZERO, clip.sourceIn), sub(clip.duration, minDur));
-    const trimmed = { ...clip, sourceIn: add(clip.sourceIn, d), duration: sub(clip.duration, d) };
+    const lowest = limited ? sub(ZERO, sourceInOf(clip)) : sub(ZERO, clip.start);
+    const d = clamp(sub(to, clip.start), lowest, sub(clip.duration, minDur));
+    // cutHead moves the start; ripple keeps the clip in place, so move it back.
+    const trimmed = { ...cutHead(clip, d), start: clip.start };
     return replace([...shiftFrom(others, end, sub(ZERO, d)), trimmed]);
   }
   const lo = prev ? max(sourceMinStart, clipEnd(prev)) : sourceMinStart;
   const hi = sub(end, minDur);
   const newStart = clamp(to, min(lo, hi), hi);
   const d = sub(newStart, clip.start);
-  return replace([...others, { ...clip, start: newStart, sourceIn: add(clip.sourceIn, d), duration: sub(clip.duration, d) }]);
+  return replace([...others, cutHead(clip, d)]);
 }
 
 function slipClip(p: Project, clipId: Id, delta: Rational): Project {
   const { track, clip } = requireClip(p, clipId);
+  if (clip.kind !== 'media') return p;
   const asset = p.assets[clip.assetId];
   if (!asset || asset.kind === 'image') return p;
   const sourceIn = clamp(add(clip.sourceIn, delta), ZERO, max(ZERO, sub(asset.duration, clip.duration)));
@@ -205,8 +245,12 @@ function slideClip(p: Project, clipId: Id, delta: Rational): Project {
   const prevTouches = !!prev && eq(clipEnd(prev), clip.start);
   const nextTouches = !!next && eq(next.start, end);
   const remaining = (c: Clip): Rational | null => {
-    const a = p.assets[c.assetId];
-    return a && a.kind !== 'image' ? sub(a.duration, add(c.sourceIn, c.duration)) : null;
+    const a = c.kind === 'media' ? p.assets[c.assetId] : undefined;
+    return c.kind === 'media' && a && a.kind !== 'image' ? sub(a.duration, add(c.sourceIn, c.duration)) : null;
+  };
+  const headroom = (c: Clip): Rational | null => {
+    const a = c.kind === 'media' ? p.assets[c.assetId] : undefined;
+    return c.kind === 'media' && a && a.kind !== 'image' ? c.sourceIn : null;
   };
   // Furthest right: the next clip must keep one frame, and a touching previous clip needs source to extend.
   let maxRight = next ? (nextTouches ? sub(next.duration, minDur) : sub(next.start, end)) : null;
@@ -216,13 +260,16 @@ function slideClip(p: Project, clipId: Id, delta: Rational): Project {
   }
   // Furthest left: mirror image.
   let maxLeft = prev ? (prevTouches ? sub(prev.duration, minDur) : sub(clip.start, clipEnd(prev))) : clip.start;
-  if (nextTouches) maxLeft = min(maxLeft, next!.sourceIn);
+  if (nextTouches) {
+    const room = headroom(next!);
+    if (room) maxLeft = min(maxLeft, room);
+  }
   const d = clamp(delta, sub(ZERO, maxLeft), maxRight ?? delta);
   if (eq(d, ZERO)) return p;
   const clips = track.clips.map((c) => {
     if (c.id === clip.id) return { ...c, start: add(c.start, d) };
     if (prevTouches && c.id === prev!.id) return { ...c, duration: add(c.duration, d) };
-    if (nextTouches && c.id === next!.id) return { ...c, start: add(c.start, d), duration: sub(c.duration, d), sourceIn: add(c.sourceIn, d) };
+    if (nextTouches && c.id === next!.id) return cutHead(c, d);
     return c;
   });
   return mapTrack(p, track.id, (t) => {
@@ -246,7 +293,7 @@ function splitClips(p: Project, clipIds: Id[], at: Rational): Project {
       if (!newLinks.has(linkId)) newLinks.set(linkId, newId('l'));
       linkId = newLinks.get(linkId)!;
     }
-    const right: Clip = { ...clip, id: newId('c'), start: at, duration: sub(clip.duration, cut), sourceIn: add(clip.sourceIn, cut), linkId };
+    const right: Clip = { ...cutHead(clip, cut), id: newId('c'), linkId };
     p = mapTrack(p, track.id, (t) => ({
       ...t,
       clips: [...t.clips.map((c) => (c.id === clip.id ? { ...c, duration: cut } : c)), right].sort(byStart),
@@ -273,6 +320,11 @@ function deleteClips(p: Project, clipIds: Id[], ripple: boolean): Project {
   };
 }
 
+function updateClip(p: Project, clipId: Id, fn: (c: Clip) => Clip): Project {
+  const { track } = requireClip(p, clipId);
+  return mapTrack(p, track.id, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === clipId ? fn(c) : c)) }));
+}
+
 export function applyCommand(p: Project, cmd: Command): Project {
   switch (cmd.type) {
     case 'batch':
@@ -283,7 +335,7 @@ export function applyCommand(p: Project, cmd: Command): Project {
       return { ...p, assets: { ...p.assets, [cmd.asset.id]: cmd.asset } };
     case 'removeAsset': {
       const { [cmd.assetId]: _gone, ...assets } = p.assets;
-      return { ...p, assets, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => c.assetId !== cmd.assetId) })) };
+      return { ...p, assets, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => c.kind !== 'media' || c.assetId !== cmd.assetId) })) };
     }
     case 'addTrack': {
       const tracks = [...p.tracks];
@@ -322,15 +374,27 @@ export function applyCommand(p: Project, cmd: Command): Project {
       return splitClips(p, cmd.clipIds, cmd.at);
     case 'deleteClips':
       return deleteClips(p, cmd.clipIds, cmd.ripple);
-    case 'setClip': {
-      const { track } = requireClip(p, cmd.clipId);
-      return mapTrack(p, track.id, (t) => ({
-        ...t,
-        clips: t.clips.map((c) =>
-          c.id === cmd.clipId ? { ...c, level: cmd.level ?? c.level, linkId: cmd.linkId === undefined ? c.linkId : cmd.linkId } : c,
-        ),
-      }));
-    }
+    case 'setLink':
+      return updateClip(p, cmd.clipId, (c) => ({ ...c, linkId: cmd.linkId }));
+    case 'setProp':
+      return updateClip(p, cmd.clipId, (c) => {
+        const a = getAnim(c, cmd.prop);
+        return a ? withAnim(c, cmd.prop, setValue(a, cmd.value, sub(cmd.at, c.start), cmd.key)) : c;
+      });
+    case 'toggleKey':
+      return updateClip(p, cmd.clipId, (c) => {
+        const a = getAnim(c, cmd.prop);
+        if (!a) return c;
+        const rel = sub(cmd.at, c.start);
+        return withAnim(c, cmd.prop, keyAt(a, rel) ? removeKey(a, rel) : setValue(a, evalAnim(a, rel), rel, true));
+      });
+    case 'setEase':
+      return updateClip(p, cmd.clipId, (c) => {
+        const a = getAnim(c, cmd.prop);
+        return a ? withAnim(c, cmd.prop, setEase(a, sub(cmd.at, c.start), cmd.ease)) : c;
+      });
+    case 'setText':
+      return updateClip(p, cmd.clipId, (c) => (c.kind === 'text' ? { ...c, text: { ...c.text, ...cmd.text } } : c));
     case 'addMarker':
       return { ...p, markers: [...p.markers, cmd.marker].sort((a, b) => cmp(a.time, b.time)) };
     case 'updateMarker':

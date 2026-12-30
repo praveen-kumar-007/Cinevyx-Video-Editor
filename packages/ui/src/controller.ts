@@ -1,6 +1,6 @@
 import {
-  type Asset, type Clip, type Command, EditError, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
-  clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, lt, max, mul,
+  type AnimProp, type Asset, type Clip, type Command, EditError, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
+  clamp, clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, isFree, lt, makeMediaClip, makeTextClip, max, mul,
   newId, parseProject, projectDuration, rat, readZipDirectory, redo, serializeProject, snapToFrame, toSeconds, undo, withFreshIds, withLinked, writeZip,
   ZipError, type ZipSource,
 } from '@cinevyx/core';
@@ -589,19 +589,47 @@ class Controller {
     const duration = frameTime(Math.max(1, frameAt(seconds, rate)), rate);
     const link = asset.kind === 'video' && asset.audio ? newId('l') : null;
     const items: { trackId: Id; clip: Clip }[] = [];
-    const base = { assetId, start, duration, sourceIn: ZERO, linkId: link, level: 1 };
+    const make = () => makeMediaClip({ id: newId('c'), assetId, start, duration, sourceIn: ZERO, linkId: link });
     if (asset.kind !== 'audio') {
       const track = project.tracks.find((t) => t.kind === 'video' && !t.locked);
       if (!track) return void this.notify({ kind: 'error', key: 'edit.locked' });
-      items.push({ trackId: track.id, clip: { ...base, id: newId('c') } });
+      items.push({ trackId: track.id, clip: make() });
     }
     if (asset.audio) {
       const track = project.tracks.find((t) => t.kind === 'audio' && !t.locked);
       if (!track) return void this.notify({ kind: 'error', key: 'edit.locked' });
-      items.push({ trackId: track.id, clip: { ...base, id: newId('c') } });
+      items.push({ trackId: track.id, clip: make() });
     }
     cmds.push({ type: 'insertClips', items, mode: 'overwrite' });
     if (this.edit({ type: 'batch', commands: cmds }, 'history.add-clip')) this.set({ selection: items.map((i) => i.clip.id) });
+  }
+
+  /** Adds a three-second title at the playhead, on a text track with room for it (a new one if needed). */
+  addText(): void {
+    const p = this.project;
+    if (!p) return;
+    const start = snapToFrame(this.state.time, p.frameRate);
+    const duration = frameTime(Math.max(1, frameAt(rat(3), p.frameRate)), p.frameRate);
+    const clip = makeTextClip({ id: newId('c'), start, duration, content: this.state.lang === 'hi' ? 'आपका टेक्स्ट' : 'Your text' });
+    const cmds: Command[] = [];
+    let track = p.tracks.find((t) => t.kind === 'text' && !t.locked && isFree(t, start, duration));
+    if (!track) {
+      track = createTrack('text', `T${p.tracks.filter((t) => t.kind === 'text').length + 1}`);
+      cmds.push({ type: 'addTrack', track });
+    }
+    cmds.push({ type: 'insertClips', items: [{ trackId: track.id, clip }], mode: 'overwrite' });
+    if (this.edit({ type: 'batch', commands: cmds }, 'history.add-text')) this.set({ selection: [clip.id], phoneTab: this.state.phoneTab === 'media' ? 'inspector' : this.state.phoneTab });
+  }
+
+  /** The time a property edit applies to: the playhead, kept inside the clip. */
+  propTime(clipId: Id): Rational {
+    const p = selectProject(this.state);
+    const c = p ? findClip(p, clipId)?.clip : null;
+    return c ? clamp(this.state.time, c.start, clipEnd(c)) : this.state.time;
+  }
+
+  toggleKey(clipId: Id, prop: AnimProp): void {
+    this.edit({ type: 'toggleKey', clipId, prop, at: this.propTime(clipId) }, 'history.keyframe');
   }
 
   async removeAsset(assetId: Id): Promise<void> {
