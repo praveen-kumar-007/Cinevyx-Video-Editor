@@ -9,6 +9,8 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@cinevyx/core": "workspace:*"
+    "@cinevyx/core": "workspace:*",
+    "@huggingface/transformers": "^4.4.0",
+    "onnxruntime-web": "1.31.1"
   }
 }

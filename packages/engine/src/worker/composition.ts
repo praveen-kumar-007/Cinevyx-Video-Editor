@@ -159,7 +159,12 @@ export class Compositor {
       await ensureFont(clip.text.font);
       // Rasterise near the size it will be shown at; steps of a quarter avoid redrawing on every frame of a zoom.
       const rasterScale = Math.min(4, Math.max(0.25, Math.ceil(now.scale * 4) / 4));
-      const bmp = rasterizeText(clip.text, clip.text.size * renderHeight * rasterScale);
+      // For captions with word timing: the word being spoken right now (the latest one that has started).
+      let active = -1;
+      if (clip.words && clip.text.highlight && clip.words.length === clip.text.content.split(/\s+/).filter(Boolean).length) {
+        for (let i = 0; i < clip.words.length && gte(rel, clip.words[i]!.t0); i++) active = i;
+      }
+      const bmp = rasterizeText(clip.text, clip.text.size * renderHeight * rasterScale, active);
       const k = now.scale / rasterScale;
       const renderWidth = (renderHeight * cw) / ch;
       return { source: bmp, width: bmp.width, height: bmp.height, rotation: 0, opacity, effects, blend, place: { cx: 0.5 + now.x, cy: 0.5 + now.y, w: (bmp.width * k) / renderWidth, h: (bmp.height * k) / renderHeight, rotation: now.rotation } };

@@ -7,22 +7,23 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "dev": "pnpm --filter @cinevyx/web dev",
-    "build": "pnpm typecheck && pnpm --filter @cinevyx/web build",
+    "dev": "node scripts/prepare-ort.mjs && pnpm --filter @cinevyx/web dev",
+    "build": "node scripts/prepare-ort.mjs && pnpm typecheck && pnpm --filter @cinevyx/web build",
     "preview": "pnpm --filter @cinevyx/web preview",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test --project=desktop --project=phone",
     "media:gen": "node scripts/gen-media.mjs",
-    "build:exe": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/desktop dist",
-    "build:apk": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android apk",
-    "build:aab": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android aab",
+    "build:exe": "pnpm build && pnpm --filter @cinevyx/desktop dist",
+    "build:apk": "pnpm build && pnpm --filter @cinevyx/android apk",
+    "build:aab": "pnpm build && pnpm --filter @cinevyx/android aab",
     "test:exe": "playwright test --project=windows",
     "android:install": "node scripts/android-install.mjs",
     "test:android": "playwright test --project=android",
     "test:pwa": "pnpm build && playwright test --project=pwa",
     "mcp": "node apps/mcp/src/server.ts",
-    "test:mcp": "node tests/mcp.test.mjs"
+    "test:mcp": "node tests/mcp.test.mjs",
+    "test:ai": "playwright test --project=ai"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

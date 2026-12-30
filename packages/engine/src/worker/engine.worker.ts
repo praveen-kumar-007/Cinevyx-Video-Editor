@@ -364,6 +364,28 @@ async function fxThumbnails(t: Rational): Promise<FxThumbnails> {
   return { sprite: await sprite.convertToBlob({ type: 'image/webp', quality: 0.82 }), ids: defs.map((d) => d.id), tileW, tileH, cols };
 }
 
+/** Mixes the timeline's sound for a time range and returns it as mono at 16 kHz. */
+async function mixAudio(fromSec: number, toSec: number): Promise<Float32Array> {
+  if (!project) throw new EngineError('no-media', 'No project is open');
+  const m = new Mixer(assets);
+  m.setProject(project);
+  const start = Math.round(fromSec * MIX_RATE);
+  // A whole number of output samples: three mix samples make one.
+  const outLen = Math.max(0, Math.floor(((toSec - fromSec) * MIX_RATE) / 3));
+  const out = new Float32Array(outLen);
+  const CHUNK = 48000;
+  try {
+    for (let done = 0; done < outLen * 3; done += CHUNK) {
+      const n = Math.min(CHUNK, outLen * 3 - done);
+      const [l, r] = await m.mix(start + done, n);
+      for (let i = 0; i + 2 < n; i += 3) out[(done + i) / 3] = (l[i]! + l[i + 1]! + l[i + 2]! + r[i]! + r[i + 1]! + r[i + 2]!) / 6;
+    }
+  } finally {
+    m.reset();
+  }
+  return out;
+}
+
 async function handleCall(msg: EngineCall): Promise<{ value: EngineReplies[EngineCall['type']]; transfer?: Transferable[] }> {
   switch (msg.type) {
     case 'init': {
@@ -397,6 +419,10 @@ async function handleCall(msg: EngineCall): Promise<{ value: EngineReplies[Engin
     case 'waveform': {
       const w = await waveform(msg.assetId, msg.bucketsPerSecond);
       return { value: w, transfer: [w.peaks.buffer] };
+    }
+    case 'mixAudio': {
+      const audio = await mixAudio(msg.fromSec, msg.toSec);
+      return { value: audio, transfer: [audio.buffer] };
     }
     case 'fxSelfTest':
       return { value: await fxSelfTest() };

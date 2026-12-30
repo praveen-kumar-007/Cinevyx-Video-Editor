@@ -43,6 +43,10 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,wasm,woff2,ttf}'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
+        // The speech runtime is large and only needed for captions: not downloaded up front,
+        // but kept for offline use from the first time it is fetched.
+        globIgnores: ['**/ort-wasm-*.wasm'],
+        runtimeCaching: [{ urlPattern: /\/assets\/ort-wasm-.*\.wasm$/, handler: 'CacheFirst', options: { cacheName: 'cinevyx-ai-runtime', expiration: { maxEntries: 4 } } }],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
         skipWaiting: true,
@@ -53,6 +57,7 @@ export default defineConfig({
   server: { port: 5173, strictPort: true, headers: isolation },
   preview: { port: 4173, strictPort: true, headers: isolation },
   worker: { format: 'es' },
-  optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'] },
+  // Pre-bundle the speech library at start-up: discovering it mid-session makes the dev server reload the page.
+  optimizeDeps: { exclude: ['@sqlite.org/sqlite-wasm'], include: ['@cinevyx/ui > @cinevyx/ai > @huggingface/transformers'] },
   build: { target: 'es2023', sourcemap: true },
 });

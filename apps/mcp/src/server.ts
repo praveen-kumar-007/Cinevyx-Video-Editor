@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 import { randomBytes } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { dirname } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
@@ -218,6 +220,38 @@ function buildServer(): McpServer {
         await session.saveProduced(path, r.bytes);
         return text({ saved: path, ...r });
       }),
+  );
+
+  server.registerTool(
+    'generate_captions',
+    {
+      title: 'Generate captions from speech',
+      description:
+        'Listens to the timeline on this computer and adds captions with word-by-word highlighting. language is a code such as "hi" (Hindi), "en", "bn", "ta", "te", "mr"; omit to detect it. ' +
+        'model: "tiny" or "base" are fast, "small" is the usual choice for Hindi, "turbo" is the most accurate and needs a strong PC. The first use of a model downloads it, which can take several minutes.',
+      inputSchema: { language: z.string().min(2).max(5).optional(), model: z.enum(['tiny', 'base', 'small', 'turbo']).default('small') },
+    },
+    ({ language, model }) => run(async () => text(await session.call('generateCaptions', language ?? null, model))),
+  );
+
+  server.registerTool(
+    'export_subtitles',
+    { title: 'Export subtitles', description: 'Writes the project\'s captions to a subtitle file (srt, vtt or ass) at an absolute path, and returns the text.', inputSchema: { outputPath: z.string(), format: z.enum(['srt', 'vtt', 'ass']).default('srt') } },
+    ({ outputPath, format }) =>
+      run(async () => {
+        const path = session.checkPath(outputPath, false);
+        const body = await session.call<string>('subtitles', format);
+        if (!body.includes('-->') && !body.includes('Dialogue:')) throw new Error('This project has no captions yet. Use generate_captions or import_subtitles first.');
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, body, 'utf8');
+        return text({ saved: path, subtitles: body });
+      }),
+  );
+
+  server.registerTool(
+    'import_subtitles',
+    { title: 'Import subtitles', description: 'Adds captions from an SRT, VTT or ASS file at an absolute path.', inputSchema: { path: z.string() } },
+    ({ path }) => run(async () => text(await session.call('importSubtitles', readFileSync(session.checkPath(path, true), 'utf8')))),
   );
 
   server.registerTool('undo', { title: 'Undo', description: 'Undoes the last edit.', inputSchema: {} }, () => run(async () => text(await session.call('undo'))));

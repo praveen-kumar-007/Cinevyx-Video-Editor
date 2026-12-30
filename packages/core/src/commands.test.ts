@@ -256,6 +256,12 @@ describe('keyframes and text', () => {
     const pieces = p.tracks[2]!.clips;
     expect(pieces).toHaveLength(2);
     expect(pieces.every((c) => c.kind === 'text' && c.text.content === 'नमस्ते दुनिया' && c.text.color === '#ffcc00')).toBe(true);
+    // Word timing of a caption follows the words through a split.
+    const cap: Clip = { ...makeTextClip({ id: 'cap', start: S(70), duration: S(4), content: 'एक दो' }), caption: true, words: [{ text: 'एक', t0: S(0), t1: S(1) }, { text: 'दो', t0: S(3), t1: S(4) }] };
+    p = run(p, { type: 'insertClips', mode: 'overwrite', items: [{ trackId: track.id, clip: cap }] });
+    p = run(p, { type: 'splitClips', clipIds: ['cap'], at: S(72) });
+    const right = p.tracks[2]!.clips[p.tracks[2]!.clips.length - 1]!;
+    expect(right.kind === 'text' && right.words!.map((w) => [toSeconds(w.t0), toSeconds(w.t1)])).toEqual([[-2, -1], [1, 2]]);
   });
 
   it('volume belongs to media clips only', () => {
@@ -436,7 +442,7 @@ describe('project file', () => {
       ],
     };
     const p = parseProject(JSON.stringify(v1));
-    expect(p.formatVersion).toBe(4);
+    expect(p.formatVersion).toBe(5);
     expect(p.tracks[0]!.clips[0]).toMatchObject({ blend: 'normal', speed: { n: 1, d: 1 }, reverse: false, freeze: false });
     expect(p.tracks[0]!.clips[0]!.effects).toEqual([]);
     expect(p.tracks[0]!.clips[0]!.transitionIn).toBeNull();

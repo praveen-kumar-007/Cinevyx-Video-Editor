@@ -1,7 +1,7 @@
 import type { Rational } from './time';
 
 /** Bump when the saved shape changes, and add a migration in project-io.ts. */
-export const FORMAT_VERSION = 4;
+export const FORMAT_VERSION = 5;
 
 export type Id = string;
 /** `fx` tracks hold adjustment clips, whose effects apply to everything drawn beneath them. */
@@ -88,6 +88,15 @@ export interface TextProps {
   shadowColor: string;
   /** Box behind the text; empty string for none. */
   background: string;
+  /** Colour of the word being spoken, for captions with word timing; empty string for none. */
+  highlight: string;
+}
+
+/** A caption word with its time measured from the start of its clip. */
+export interface TimedWord {
+  text: string;
+  t0: Rational;
+  t1: Rational;
 }
 
 interface ClipBase {
@@ -128,6 +137,10 @@ export interface AdjustClip extends ClipBase {
 export interface TextClip extends ClipBase {
   kind: 'text';
   text: TextProps;
+  /** True for captions (made from speech or a subtitle file); these are what subtitle export writes. */
+  caption: boolean;
+  /** Word timing, when the caption came from speech recognition. Lines up with the words of `text.content`. */
+  words: TimedWord[] | null;
 }
 
 export type Clip = MediaClip | TextClip | AdjustClip;
@@ -186,6 +199,7 @@ export const defaultText = (content: string): TextProps => ({
   shadowOffset: 0,
   shadowColor: '#000000',
   background: '',
+  highlight: '',
 });
 
 export function makeMediaClip(init: { id: Id; assetId: Id; start: Rational; duration: Rational; sourceIn: Rational; linkId?: Id | null }): MediaClip {
@@ -193,7 +207,7 @@ export function makeMediaClip(init: { id: Id; assetId: Id; start: Rational; dura
 }
 
 export function makeTextClip(init: { id: Id; start: Rational; duration: Rational; content: string }): TextClip {
-  return { kind: 'text', id: init.id, start: init.start, duration: init.duration, linkId: null, transform: defaultTransform(), effects: [], transitionIn: null, blend: 'normal', text: defaultText(init.content) };
+  return { kind: 'text', id: init.id, start: init.start, duration: init.duration, linkId: null, transform: defaultTransform(), effects: [], transitionIn: null, blend: 'normal', text: defaultText(init.content), caption: false, words: null };
 }
 
 export function makeAdjustClip(init: { id: Id; start: Rational; duration: Rational }): AdjustClip {

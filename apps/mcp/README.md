@@ -4,7 +4,8 @@ Lets an AI assistant edit video with Cinevyx: import files, cut, add Hindi title
 the effects, filters and transitions, look at frames, and export. It drives the real Cinevyx
 engine in a hidden Chrome window, so the assistant gets the same results the app gives you.
 
-Tested here with a real MCP client over both transports (`pnpm test:mcp`, `node tests/mcp-http.test.mjs`).
+Tested here with a real MCP client over both transports (`pnpm test:mcp`, `node tests/mcp-http.test.mjs`,
+`node tests/mcp-captions.test.mjs`).
 Not yet tried inside Claude Desktop, Gemini CLI or ChatGPT themselves.
 
 ## Before you start
@@ -81,10 +82,11 @@ set `CINEVYX_MCP_ROOTS` first.
 | `edit` | Any editing commands as one undo step: split, delete, move, trim, slip, slide, speed, reverse, keyframes, blend modes, effect settings, transitions, tracks, markers |
 | `add_text` | Title or caption, Hindi included |
 | `list_effects`, `apply_effect`, `set_transition` | The effects, filters and transitions library |
+| `generate_captions`, `export_subtitles`, `import_subtitles` | Captions from speech on this computer with word highlighting; SRT, VTT and ASS files |
 | `preview_frame` | The rendered picture at a time, so the assistant can check its work |
 | `export_video` | MP4 (H.264) or WebM (VP9) to a path |
 | `save_project_file` | Portable `.cinevyx` file |
 | `undo`, `redo` | History |
 
-Not available through the server yet: audio-only export, captions from speech, and anything
+Not available through the server yet: audio-only export, and anything
 else the app itself does not have yet (see FEATURES.md).

@@ -110,6 +110,7 @@ function mapAnims(clip: Clip, fn: (a: Anim) => Anim): Clip {
 function cutHead(clip: Clip, d: Rational): Clip {
   const moved = mapAnims({ ...clip, start: add(clip.start, d), duration: sub(clip.duration, d) }, (a) => shiftKeys(a, d));
   // A reversed clip plays the end of its source first, so cutting its head leaves the in-point alone.
+  if (moved.kind === 'text' && moved.words) return { ...moved, words: moved.words.map((w) => ({ ...w, t0: sub(w.t0, d), t1: sub(w.t1, d) })) };
   return moved.kind === 'media' && !moved.reverse && !moved.freeze ? { ...moved, sourceIn: add(moved.sourceIn, mul(d, moved.speed)) } : moved;
 }
 

@@ -4,10 +4,10 @@ import { controller } from '../controller';
 import { type MessageKey, useT } from '../i18n';
 import { type LeftTab, useStore } from '../store';
 
-const KIND: Record<Exclude<LeftTab, 'media'>, FxDef['kind']> = { effects: 'effect', filters: 'filter', transitions: 'transition' };
+const KIND: Record<Exclude<LeftTab, 'media' | 'captions'>, FxDef['kind']> = { effects: 'effect', filters: 'filter', transitions: 'transition' };
 
 /** Browser for effects, filters or transitions. Each tile shows the look on the frame under the playhead. */
-export function FxPanel({ tab }: { tab: Exclude<LeftTab, 'media'> }) {
+export function FxPanel({ tab }: { tab: Exclude<LeftTab, 'media' | 'captions'> }) {
   const t = useT();
   const lang = useStore((s) => s.lang);
   const thumbs = useStore((s) => s.fxThumbs);

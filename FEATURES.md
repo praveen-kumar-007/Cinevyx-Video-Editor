@@ -2,7 +2,7 @@
 
 Status words: **done** (built and tested on that platform), **partial** (works with stated gaps,
 or built but not yet tested there), **none** (not started). M = planned milestone.
-Last updated: 2026-12-30 (Milestone 1 done on Web and Windows; Milestones 2 and 3 in progress; Android builds but is not device-tested).
+Last updated: 2026-12-30 (Milestone 1 done on Web and Windows; Milestones 2 to 4 in progress; Android builds but is not device-tested).
 
 Windows runs the same web build inside Electron. A Windows cell says "done" only when the packaged
 .exe passed its own test of that feature; otherwise it says "partial" even though the code is shared.
@@ -63,11 +63,11 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Animated titles and text templates | 2 | none | none | none | |
 | Devanagari shaping, mixed Hindi-English | 2 | done | partial | partial | Tested by measuring conjuncts and matras in rendered frames, in preview and export. Windows and Android: same build, not separately tested |
 | Bundled open-licence Hindi fonts | 2 | done | partial | partial | Nine OFL families covering Devanagari and Latin; available offline |
-| Automatic captions | 4 | none | none | none | |
-| Word-by-word highlighting | 4 | none | none | none | |
-| Caption translation | 4 | none | none | none | |
-| Bilingual captions | 4 | none | none | none | |
-| SRT, VTT, ASS import and export | 4 | none | none | none | |
+| Automatic captions | 4 | partial | partial | partial | Works on device with real speech: English verified by test (every word of a spoken sentence, in the dev and production builds). Hindi and 13 more languages are offered but Hindi recognition has not been checked with real speech, because this PC has no Hindi voice or recording to test with. Windows and Android: same build, not run there |
+| Word-by-word highlighting | 4 | done | partial | partial | The spoken word is drawn in a highlight colour, in preview and export; colour adjustable. Windows and Android: same build, not run there |
+| Caption translation | 4 | none | none | none |  |
+| Bilingual captions | 4 | none | none | none |  |
+| SRT, VTT, ASS import and export | 4 | done | partial | partial | All three formats written and read back (unit tests); import and export through the interface and the MCP server. Windows and Android: same build, not run there |
 | **D. Audio** | | | | | |
 | Waveforms | 1 | done | partial | partial | Computed in the worker, drawn on audio clips |
 | Fades and volume keyframes | 2 | partial | partial | partial | Volume keyframes done and verified in exported audio (6 dB at half fade). One-click fade handles not started |
@@ -81,7 +81,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Voice effects | 2 | none | none | none | |
 | Voice recording | 2 | none | none | none | |
 | **E. Local AI** | | | | | |
-| Speech to text | 4 | none | none | none | |
+| Speech to text | 4 | partial | partial | partial | Whisper on the device through WebGPU, with a CPU fallback; model downloaded once and cached. See "Automatic captions" for what was verified |
 | Background removal | 4 | none | none | none | |
 | Object removal | 4 | none | none | none | |
 | Smart cutout | 4 | none | none | none | |
@@ -91,7 +91,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Upscaling | 4 | none | none | none | |
 | Frame interpolation | 4 | none | none | none | |
 | Face retouching | 4 | none | none | none | |
-| Small and large model tiers | 4 | none | none | none | |
+| Small and large model tiers | 4 | partial | partial | partial | Four speech model sizes (120 MB to 1.1 GB); phones default to a small one. Only the smallest was run in tests |
 | **F. Cloud AI (own keys)** | | | | | |
 | Secure key storage | 5 | none | none | none | Web: session only by default |
 | Cost estimate and confirmation | 5 | none | none | none | |
@@ -128,7 +128,7 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Brand kits | 6 | none | none | none | |
 | Portable .cinevyx file across platforms | 1 | partial | partial | partial | Save and open with media works on web (verified by an independent ZIP tool and a second browser profile). Not yet opened on Windows or Android |
 | Plug-in loading | 6 | partial | partial | partial | Effects, filters and transitions all register through one plug-in call (`registerFx`), built-ins included. Loading plug-in files from disk is not started |
-| Control by AI assistants over MCP | 5 | done | n/a | n/a | `apps/mcp`: 17 tools (projects, import, every edit command, text, effects, frame preview, export). Runs on a PC with Chrome and drives the real engine. Tested with an MCP client over stdio and HTTP; not yet tried inside Claude Desktop, Gemini CLI or ChatGPT |
+| Control by AI assistants over MCP | 5 | done | n/a | n/a | `apps/mcp`: 20 tools (projects, import, every edit command, text, effects, captions and subtitles, frame preview, export). Runs on a PC with Chrome and drives the real engine. Tested with an MCP client over stdio and HTTP; not yet tried inside Claude Desktop, Gemini CLI or ChatGPT |
 | **Design** | | | | | |
 | Desktop layout with resizable panels | 1 | done | done | n/a | Panel sizes are remembered |
 | Keyboard shortcuts | 1 | done | partial | n/a | Space, arrows, S, Del, Shift+Del, Ctrl+Z, Ctrl+Shift+Z, M, N, Home, End, Ctrl+E, Ctrl+I |

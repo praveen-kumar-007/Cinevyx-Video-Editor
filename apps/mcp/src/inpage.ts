@@ -200,6 +200,26 @@ export function installPageApi(): void {
       const file: File = (globalThis as any).__mcpFile;
       return b64(file.slice(offset, offset + length));
     },
+    /** Makes captions from the timeline's speech. Can take minutes the first time (model download). */
+    async generateCaptions(language: string | null, model: string) {
+      project();
+      const count: number = await controller.generateCaptions({ language, model });
+      if (count === 0) {
+        const n = state().notice;
+        throw new Error(n?.kind === 'error' ? `Captions could not be made${n.vars?.msg ? `: ${n.vars.msg}` : ''}` : 'No speech was found on the timeline.');
+      }
+      return { captions: core.captionCues(project()), note: 'Each caption is a text clip on a new track; change wording or style with the edit tool (setText).' };
+    },
+    subtitles(format: string) {
+      project();
+      return controller.subtitleText(format);
+    },
+    async importSubtitles(text: string) {
+      project();
+      const added: number = await controller.importSubtitles(new File([text], 'subtitles.txt'));
+      if (added === 0) throw new Error('No captions were found in that file. SRT, VTT and ASS work.');
+      return { added, timeline: timeline() };
+    },
     exportProgress() {
       const st = state().exportState;
       return st.phase === 'running' ? { frame: st.frame, total: st.total } : null;

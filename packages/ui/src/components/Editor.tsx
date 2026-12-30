@@ -3,6 +3,7 @@ import { type PointerEvent as ReactPointerEvent, useEffect, useState } from 'rea
 import { controller } from '../controller';
 import { type MessageKey, translate, useT } from '../i18n';
 import { type LeftTab, useProject, useStore } from '../store';
+import { CaptionsPanel } from './CaptionsPanel';
 import { FxPanel } from './FxPanel';
 import { ExportDialog } from './ExportDialog';
 import { Icon, IconButton, type IconName } from './Icon';
@@ -97,11 +98,12 @@ function TopBar() {
   );
 }
 
-const LEFT_TABS: { id: LeftTab; icon: 'film' | 'wand' | 'palette' | 'swap'; label: 'tab.media' | 'tab.effects' | 'tab.filters' | 'tab.transitions' }[] = [
+const LEFT_TABS: { id: LeftTab; icon: 'film' | 'wand' | 'palette' | 'swap' | 'captions'; label: 'tab.media' | 'tab.effects' | 'tab.filters' | 'tab.transitions' | 'tab.captions' }[] = [
   { id: 'media', icon: 'film', label: 'tab.media' },
   { id: 'effects', icon: 'wand', label: 'tab.effects' },
   { id: 'filters', icon: 'palette', label: 'tab.filters' },
   { id: 'transitions', icon: 'swap', label: 'tab.transitions' },
+  { id: 'captions', icon: 'captions', label: 'tab.captions' },
 ];
 
 /** Left panel on desktop: media library and the effect, filter and transition browsers. */
@@ -114,11 +116,12 @@ function LeftPanel() {
         {LEFT_TABS.map((x) => (
           <button key={x.id} type="button" role="tab" aria-selected={tab === x.id} data-testid={`left-${x.id}`} className={`cx-left-tab ${tab === x.id ? 'cx-left-tab-on' : ''}`} title={t(x.label)} onClick={() => useStore.setState({ leftTab: x.id })}>
             <Icon name={x.icon} size={15} />
-            <span className="truncate">{t(x.label)}</span>
+            {/* Five tabs do not fit as words in a narrow panel: the open one is named, the rest show on hover. */}
+            {tab === x.id && <span className="truncate">{t(x.label)}</span>}
           </button>
         ))}
       </div>
-      <div className="min-h-0 flex-1">{tab === 'media' ? <MediaPanel /> : <FxPanel tab={tab} />}</div>
+      <div className="min-h-0 flex-1">{tab === 'media' ? <MediaPanel /> : tab === 'captions' ? <CaptionsPanel /> : <FxPanel tab={tab} />}</div>
     </div>
   );
 }
@@ -151,7 +154,7 @@ export function Editor() {
               <div className="flex justify-end px-1 pt-1">
                 <IconButton icon="close" label={t('common.close')} onClick={() => useStore.setState({ phoneTab: null })} />
               </div>
-              <div className="min-h-0 flex-1">{phoneTab === 'media' ? <MediaPanel /> : phoneTab === 'inspector' ? <Inspector /> : <FxPanel tab={phoneTab} />}</div>
+              <div className="min-h-0 flex-1">{phoneTab === 'media' ? <MediaPanel /> : phoneTab === 'inspector' ? <Inspector /> : phoneTab === 'captions' ? <CaptionsPanel /> : <FxPanel tab={phoneTab} />}</div>
             </div>
           )}
           <nav className="z-50 flex h-14 shrink-0 border-t border-line bg-surface">

@@ -16,3 +16,4 @@ apps/android/android/local.properties
 apps/android/android/app/src/main/assets/public/
 apps/desktop/ffmpeg-bin/
 apps/desktop/build/.icon-ico/
+packages/ai/assets/ort/

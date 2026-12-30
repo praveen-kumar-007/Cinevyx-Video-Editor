@@ -60,6 +60,14 @@ const MIGRATIONS: ((doc: Record<string, unknown>) => Record<string, unknown>)[] 
       clips: t.clips.map((c) => (c['kind'] === 'media' ? { ...c, blend: 'normal', speed: { n: 1, d: 1 }, reverse: false, freeze: false } : { ...c, blend: 'normal' })),
     })),
   }),
+  // 4 -> 5: text clips can be captions with word timing and a highlight colour.
+  (doc) => ({
+    ...doc,
+    tracks: (doc['tracks'] as { clips: Record<string, unknown>[] }[]).map((t) => ({
+      ...t,
+      clips: t.clips.map((c) => (c['kind'] === 'text' ? { ...c, caption: false, words: null, text: { ...(c['text'] as object), highlight: '' } } : c)),
+    })),
+  }),
 ];
 
 export function serializeProject(p: Project): string {

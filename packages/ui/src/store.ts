@@ -32,7 +32,14 @@ export interface AssetUi {
   status: 'ready' | 'copying' | 'offline';
 }
 
-export type LeftTab = 'media' | 'effects' | 'filters' | 'transitions';
+export type LeftTab = 'media' | 'effects' | 'filters' | 'transitions' | 'captions';
+
+/** Progress of making captions from speech. */
+export type CaptionJob =
+  | { phase: 'idle' }
+  | { phase: 'model'; loaded: number; total: number }
+  | { phase: 'listening'; doneSec: number; totalSec: number }
+  | { phase: 'done'; count: number };
 
 export interface ProjectSummary {
   id: Id;
@@ -74,6 +81,7 @@ export interface AppState {
   /** Tab shown in the left panel on desktop. */
   leftTab: LeftTab;
   /** Previews for the effects browser; null until first made. */
+  captionJob: CaptionJob;
   fxThumbs: { url: string; index: Record<string, number>; tileW: number; tileH: number; cols: number } | null;
 }
 
@@ -113,6 +121,7 @@ export const useStore = create<AppState>(() => ({
   notice: null,
   phoneTab: null,
   leftTab: 'media',
+  captionJob: { phase: 'idle' },
   fxThumbs: null,
 }));
 

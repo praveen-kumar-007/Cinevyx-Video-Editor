@@ -167,6 +167,11 @@ export class EngineClient {
     }
   }
 
+  /** The timeline's sound between two times as mono 16 kHz samples, for speech recognition. */
+  mixAudio(fromSec: number, toSec: number): Promise<Float32Array> {
+    return this.call({ type: 'mixAudio', fromSec, toSec, rate: 16000 });
+  }
+
   /** Compiles and renders every effect once on the active back end (for automated tests). */
   fxSelfTest(): Promise<FxTestResult[]> {
     return this.call({ type: 'fxSelfTest' });

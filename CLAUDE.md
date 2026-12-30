@@ -29,6 +29,8 @@ test scripts find the tools themselves (`scripts/tools.mjs`, `apps/android/scrip
 | `node scripts/gen-icons.mjs` | Regenerate PNG icons from `apps/web/public/icon.svg` |
 | `pnpm mcp` | Start the MCP server on stdio (`apps/mcp`); needs `pnpm build` first |
 | `pnpm test:mcp` | MCP end-to-end test: a client edits and exports through the server |
+| `pnpm test:ai` | Captions test with real speech recognition (downloads a 120 MB model each run) |
+| `node tests/mcp-captions.test.mjs` | The same through the MCP server on the production build |
 | `pnpm typecheck` | TypeScript strict check across the workspace |
 | `pnpm media:gen` | Generate test videos into `test-media/` |
 | `pnpm build:exe` | Windows installer in `apps/desktop/release/` |
@@ -96,5 +98,13 @@ tool automatically; update the command list in `server.ts` when a command is add
 - In CXSL use `sstep(a, b, x)`, never the built-in `smoothstep` with scalar edges: reversed
   edges are undefined on some GPUs. Avoid names reserved in WGSL or GLSL (`flat`, `filter`,
   `sample`, `mod`, `target`, `input`, `output`, `half`).
+- The speech runtime (`packages/ai/assets/ort`) is copied from `onnxruntime-web` by
+  `scripts/prepare-ort.mjs`, which `pnpm dev` and `pnpm build` run. The package does not export
+  those files, so they cannot be imported from it directly.
+- A dependency the dev server has not pre-bundled makes it reload the page on first use, which
+  looks like a test hanging. New heavy libraries go in `optimizeDeps.include` in
+  `apps/web/vite.config.ts`.
+- A worker script that fails to compile shows up in the browser as `ERR_BLOCKED_BY_RESPONSE`
+  (the error page lacks the isolation headers). Fetch the worker URL with curl to see the real error.
 - A late position report from an old seek once moved the playhead back; seeks and playback are
   tagged (`seq`, `playId`) and stale reports dropped. Keep that when touching the worker protocol.

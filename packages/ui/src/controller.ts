@@ -1,10 +1,11 @@
 import {
-  type AnimProp, type Asset, type Clip, type Command, EditError, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
+  type AnimProp, type Asset, type Clip, type Command, type Cue, EditError, captionCues, defaultText, groupWords, parseSubtitles, sub, toAss, toSrt, toVtt, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
   clamp, clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, gte, isFree, lt, makeAdjustClip, makeMediaClip, makeTextClip, max, mul, sourceTime,
   newId, parseProject, projectDuration, rat, readZipDirectory, redo, serializeProject, snapToFrame, toSeconds, undo, withFreshIds, withLinked, writeZip,
   ZipError, type ZipSource,
 } from '@cinevyx/core';
 import { EngineClient, EngineError, type ExportSettings, type FxDef, type MediaInfo, type RendererBackend, type Snapshot, getFx, instantiateFx, registerBuiltinFx } from '@cinevyx/engine';
+import { SpeechToText, type SttModel } from '@cinevyx/ai';
 import { type DbClient, type ExportTarget, findProblems, getPlatform } from '@cinevyx/platform';
 import { type Lang, type MessageKey, isMessageKey } from './i18n';
 import { type AssetUi, type Notice, type ProjectSummary, selectProject, useStore } from './store';
@@ -621,6 +622,148 @@ class Controller {
     }
     cmds.push({ type: 'insertClips', items: [{ trackId: track.id, clip }], mode: 'overwrite' });
     if (this.edit({ type: 'batch', commands: cmds }, 'history.add-text')) this.set({ selection: [clip.id], phoneTab: this.state.phoneTab === 'media' ? 'inspector' : this.state.phoneTab });
+  }
+
+  // ---------------------------------------------------------------- captions
+
+  private stt: SpeechToText | null = null;
+  private captionRun = 0;
+
+  /** Turns cues into caption clips on a new text track, as one undo step. Returns how many were made. */
+  private addCaptionTrack(cues: Cue[], label: MessageKey): number {
+    const p = this.project;
+    if (!p || cues.length === 0) return 0;
+    const rate = p.frameRate;
+    const frame = frameTime(1, rate);
+    const clips: Clip[] = [];
+    let prevEnd: Rational = ZERO;
+    for (const cue of cues) {
+      let start = snapToFrame(fromSeconds(Math.max(0, cue.start)), rate);
+      if (lt(start, prevEnd)) start = prevEnd;
+      let end = snapToFrame(fromSeconds(cue.end), rate);
+      if (!gt(end, start)) end = add(start, frame);
+      prevEnd = end;
+      const startSec = toSeconds(start);
+      clips.push({
+        ...makeTextClip({ id: newId('c'), start, duration: sub(end, start), content: cue.text }),
+        caption: true,
+        words: cue.words ? cue.words.map((w) => ({ text: w.text, t0: fromSeconds(Math.max(0, w.start - startSec)), t1: fromSeconds(Math.max(0, w.end - startSec)) })) : null,
+        text: { ...defaultText(cue.text), size: 0.055, strokeWidth: 0.1, highlight: cue.words ? '#ffe14a' : '' },
+        transform: { x: { v: 0 }, y: { v: 0.34 }, scale: { v: 1 }, rotation: { v: 0 }, opacity: { v: 1 } },
+      });
+    }
+    const track = createTrack('text', `CC${p.tracks.filter((t) => t.kind === 'text' && t.name.startsWith('CC')).length + 1}`);
+    const ok = this.edit({ type: 'batch', commands: [{ type: 'addTrack', track }, { type: 'insertClips', items: clips.map((clip) => ({ trackId: track.id, clip })), mode: 'overwrite' }] }, label);
+    return ok ? clips.length : 0;
+  }
+
+  /**
+   * Listens to the timeline's sound on this device and writes captions with word timing.
+   * `language` is a Whisper code such as "hi", or null to detect. Resolves with the number of captions.
+   */
+  async generateCaptions(opts: { language: string | null; model: SttModel['id'] }): Promise<number> {
+    const p = this.project;
+    if (!p || !this.engine) return 0;
+    const total = toSeconds(projectDuration(p));
+    if (total <= 0) {
+      this.notify({ kind: 'error', key: 'error.empty-timeline' });
+      return 0;
+    }
+    const run = ++this.captionRun;
+    this.engine.pause();
+    this.set({ captionJob: { phase: 'model', loaded: 0, total: 0 }, notice: null });
+    this.stt?.dispose();
+    const stt = (this.stt = new SpeechToText());
+    try {
+      await stt.load(opts.model, (loaded, totalBytes) => run === this.captionRun && this.set({ captionJob: { phase: 'model', loaded, total: totalBytes } }));
+      const words: { text: string; start: number; end: number }[] = [];
+      const WINDOW = 28;
+      let pos = 0;
+      while (pos < total - 0.05 && run === this.captionRun) {
+        this.set({ captionJob: { phase: 'listening', doneSec: pos, totalSec: total } });
+        const audio = await this.engine.mixAudio(pos, Math.min(total, pos + WINDOW));
+        let cut = audio.length;
+        if (pos + WINDOW < total) {
+          // End the window at the quietest tenth of a second in its last four seconds, so no word is cut in half.
+          let best = Infinity;
+          for (let i = audio.length - 4 * 16000; i + 1600 <= audio.length; i += 800) {
+            let e = 0;
+            for (let k = i; k < i + 1600; k++) e += audio[k]! * audio[k]!;
+            if (e < best) {
+              best = e;
+              cut = i + 800;
+            }
+          }
+        }
+        const piece = audio.subarray(0, cut);
+        let energy = 0;
+        for (let i = 0; i < piece.length; i++) energy += piece[i]! * piece[i]!;
+        // Skip silence: speech models invent words when given nothing.
+        if (piece.length > 1600 && Math.sqrt(energy / piece.length) > 0.003) {
+          for (const w of await stt.transcribe(piece.slice(), opts.language)) words.push({ text: w.text, start: pos + w.start, end: pos + w.end });
+        }
+        pos += cut / 16000;
+      }
+      if (run !== this.captionRun) return 0;
+      // Narrow canvases get shorter lines.
+      const aspect = p.canvas.width / p.canvas.height;
+      const maxChars = Math.max(12, Math.round(30 * Math.min(1, aspect / (16 / 9))));
+      const count = this.addCaptionTrack(groupWords(words, { maxChars, maxWords: 6, maxGap: 0.6, maxDuration: 4 }), 'history.captions');
+      this.set({ captionJob: { phase: 'done', count } });
+      if (count === 0) this.info('captions.none');
+      return count;
+    } catch (err) {
+      if (run === this.captionRun) {
+        this.set({ captionJob: { phase: 'idle' } });
+        this.notify({ kind: 'error', key: 'error.captions', vars: { msg: err instanceof Error ? err.message : String(err) } });
+      }
+      return 0;
+    } finally {
+      stt.dispose();
+      if (this.stt === stt) this.stt = null;
+    }
+  }
+
+  cancelCaptions(): void {
+    this.captionRun++;
+    this.stt?.dispose();
+    this.stt = null;
+    this.set({ captionJob: { phase: 'idle' } });
+  }
+
+  /** The project's captions as subtitle text. */
+  subtitleText(format: 'srt' | 'vtt' | 'ass'): string {
+    const cues = this.project ? captionCues(this.project) : [];
+    return format === 'srt' ? toSrt(cues) : format === 'vtt' ? toVtt(cues) : toAss(cues);
+  }
+
+  async exportSubtitles(format: 'srt' | 'vtt' | 'ass'): Promise<void> {
+    const p = this.project;
+    if (!p) return;
+    const body = this.subtitleText(format);
+    if (!body.includes('-->') && !body.includes('Dialogue:')) return void this.info('captions.nothing-to-export');
+    const safe = p.name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'cinevyx';
+    try {
+      const target = await this.platform.createExportTarget(`${safe}.${format}`, format === 'vtt' ? 'text/vtt' : 'text/plain', 'Subtitles');
+      if (!target) return;
+      const w = await target.handle.createWritable();
+      await w.write(body);
+      await w.close();
+      await this.platform.deliverExport(target);
+      this.info('file.saved', { name: target.name });
+    } catch (err) {
+      this.notify(toNotice(err));
+    }
+  }
+
+  /** Adds captions from an SRT, VTT or ASS file. Returns how many were added. */
+  async importSubtitles(file: File): Promise<number> {
+    const cues = parseSubtitles(await file.text());
+    if (cues.length === 0) {
+      this.notify({ kind: 'error', key: 'error.subtitles' });
+      return 0;
+    }
+    return this.addCaptionTrack(cues, 'history.captions');
   }
 
   // ---------------------------------------------------------------- effects

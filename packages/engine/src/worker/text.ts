@@ -52,10 +52,12 @@ const CACHE_LIMIT = 48;
  * (HarfBuzz inside Chromium), so Devanagari conjuncts, matras and mixed Hindi-English lines come
  * out right, and identically in preview and export because both run this code.
  * `px` is the text size in output pixels. Fonts must already be loaded with `ensureFont`.
+ * `activeWord` is the index (counting words separated by spaces, across lines) of the word to
+ * draw in the highlight colour, or -1 for none.
  */
-export function rasterizeText(text: TextProps, px: number): OffscreenCanvas {
+export function rasterizeText(text: TextProps, px: number, activeWord = -1): OffscreenCanvas {
   const size = Math.max(4, Math.round(px));
-  const key = `${size}|${JSON.stringify(text)}`;
+  const key = `${size}|${activeWord}|${JSON.stringify(text)}`;
   const hit = cache.get(key);
   if (hit) {
     cache.delete(key);
@@ -111,6 +113,24 @@ export function rasterizeText(text: TextProps, px: number): OffscreenCanvas {
   }
   c.fillStyle = text.color;
   draw((line, x, y) => c.fillText(line, x, y));
+  if (activeWord >= 0 && text.highlight) {
+    // Redraw just the spoken word over the line. Words are separated by spaces, and shaping never
+    // crosses a space in Devanagari or Latin, so the word lands exactly on its plain copy.
+    c.shadowColor = 'transparent';
+    c.fillStyle = text.highlight;
+    let index = 0;
+    draw((line, x, y) => {
+      const parts = line.split(/(\s+)/);
+      let prefix = '';
+      for (const part of parts) {
+        if (part.trim()) {
+          if (index === activeWord) c.fillText(part, x + c.measureText(prefix).width, y);
+          index++;
+        }
+        prefix += part;
+      }
+    });
+  }
   cache.set(key, canvas);
   if (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value!);
   return canvas;

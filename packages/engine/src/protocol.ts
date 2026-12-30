@@ -62,6 +62,8 @@ export type EngineCall =
   | { type: 'thumbnails'; assetId: Id; times: number[]; height: number }
   | { type: 'waveform'; assetId: Id; bucketsPerSecond: number }
   | { type: 'export'; settings: ExportSettings; handle: FileSystemFileHandle }
+  /** The timeline's mixed sound between two times, as mono samples at `rate` (for speech recognition). */
+  | { type: 'mixAudio'; fromSec: number; toSec: number; rate: 16000 }
   | { type: 'fxSelfTest' }
   | { type: 'fxThumbnails'; t: Rational };
 
@@ -73,6 +75,7 @@ export interface EngineReplies {
   thumbnails: ImageBitmap[];
   waveform: Waveform;
   export: ExportResult;
+  mixAudio: Float32Array;
   fxSelfTest: FxTestResult[];
   fxThumbnails: FxThumbnails;
 }

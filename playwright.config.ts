@@ -18,17 +18,19 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', testIgnore: /(desktop|android|pwa)\.spec/, use: { viewport: { width: 1440, height: 900 } } },
-    { name: 'phone', testIgnore: /(desktop|android|pwa)\.spec/, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } },
+    { name: 'desktop', testIgnore: /(desktop|android|pwa|ai)\.spec/, use: { viewport: { width: 1440, height: 900 } } },
+    { name: 'phone', testIgnore: /(desktop|android|pwa|ai)\.spec/, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } },
     // The Electron app, driven directly. Needs "pnpm build" first.
     { name: 'windows', testMatch: /desktop\.spec/ },
+    // On-device AI: downloads a speech model from the internet, so it is slow and kept out of the default run.
+    { name: 'ai', testMatch: /ai\.spec/, timeout: 900_000, use: { viewport: { width: 1440, height: 900 } } },
     // The production build served like a real site: service worker, install manifest, offline use.
     { name: 'pwa', testMatch: /pwa\.spec/, use: { baseURL: 'http://localhost:4173', viewport: { width: 1280, height: 800 } } },
     // The installed Android app on a phone connected by USB (USB debugging on). Needs "pnpm android:install" first.
     { name: 'android', testMatch: /android\.spec/ },
   ],
   webServer: [
-    { command: 'pnpm --filter @cinevyx/web dev', url: 'http://localhost:5173', reuseExistingServer: true, timeout: 60_000 },
+    { command: 'pnpm dev', url: 'http://localhost:5173', reuseExistingServer: true, timeout: 60_000 },
     // Serves apps/web/dist; run "pnpm build" first when testing the pwa project.
     { command: 'pnpm --filter @cinevyx/web preview', url: 'http://localhost:4173', reuseExistingServer: true, timeout: 60_000 },
   ],

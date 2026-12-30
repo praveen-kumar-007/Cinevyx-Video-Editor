@@ -221,6 +221,12 @@ function TextSettings({ clip }: { clip: TextClip }) {
         </label>
         {tx.background && <input type="color" className="cx-color" aria-label={t('insp.box')} value={tx.background} onChange={(e) => live({ background: e.target.value })} onBlur={commit} />}
       </div>
+      {clip.caption && clip.words && (
+        <label className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted">
+          {t('insp.highlight')}
+          <input type="color" data-testid="highlight" className="cx-color" value={tx.highlight || '#ffe14a'} onChange={(e) => live({ highlight: e.target.value })} onBlur={commit} />
+        </label>
+      )}
       <div className="grid grid-cols-3 gap-1" role="group" aria-label={t('insp.align')}>
         {(['left', 'center', 'right'] as const).map((al) => (
           <button key={al} type="button" className={`cx-chip ${tx.align === al ? 'cx-chip-on' : ''}`} aria-pressed={tx.align === al} onClick={() => now({ align: al })}>

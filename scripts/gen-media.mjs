@@ -58,4 +58,11 @@ if (want('photo.png')) {
   run(['-f', 'lavfi', '-i', 'testsrc2=size=800x600:rate=1:duration=1', '-frames:v', '1', join(out, 'photo.png')]);
   console.log('  photo.png');
 }
+if (want('speech-en.wav') && process.platform === 'win32') {
+  // Real speech for the captions test, from the voice built into Windows.
+  const wav = join(out, 'speech-en.wav').replaceAll("'", "''");
+  const say = 'Hello everyone. Today we are going to edit a video together. The quick brown fox jumps over the lazy dog.';
+  execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = -1; $s.SetOutputToWaveFile('${wav}'); $s.Speak('${say}'); $s.Dispose()`], { stdio: 'inherit' });
+  console.log('  speech-en.wav');
+}
 console.log('Done.');
