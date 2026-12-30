@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Page, expect } from '@playwright/test';
@@ -93,4 +93,18 @@ export interface Probe {
 export function ffprobe(path: string): Probe {
   const out = execFileSync(FFPROBE, ['-v', 'error', '-count_frames', '-show_format', '-show_streams', '-of', 'json', path], { encoding: 'utf8' });
   return JSON.parse(out) as Probe;
+}
+
+/** Opens a file by sending its bytes into the page (for app shells where the file dialog is native). */
+export async function openBytes(page: Page, file: string): Promise<void> {
+  const b64 = readFileSync(file).toString('base64');
+  const name = file.split(/[\\/]/).pop()!;
+  await page.evaluate(
+    async ([b64, name]) => {
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      await (globalThis as any).__cinevyx.controller.openFile(new File([bytes], name, { type: 'video/mp4' }));
+    },
+    [b64, name] as const,
+  );
+  await expect(page.getByTestId('clip-panel')).toContainText(name, { timeout: 30_000 });
 }

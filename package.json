@@ -17,7 +17,9 @@
     "build:exe": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/desktop dist",
     "build:apk": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android apk",
     "build:aab": "pnpm --filter @cinevyx/web build && pnpm --filter @cinevyx/android aab",
-    "test:exe": "playwright test --project=windows"
+    "test:exe": "playwright test --project=windows",
+    "android:install": "node scripts/android-install.mjs",
+    "test:android": "playwright test --project=android"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

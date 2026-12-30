@@ -16,10 +16,12 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    { name: 'desktop', testIgnore: /desktop\.spec/, use: { viewport: { width: 1440, height: 900 } } },
-    { name: 'phone', testIgnore: /desktop\.spec/, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } },
+    { name: 'desktop', testIgnore: /(desktop|android)\.spec/, use: { viewport: { width: 1440, height: 900 } } },
+    { name: 'phone', testIgnore: /(desktop|android)\.spec/, use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 } },
     // The Electron app, driven directly. Needs "pnpm build" first.
     { name: 'windows', testMatch: /desktop\.spec/ },
+    // The installed Android app on a phone connected by USB (USB debugging on). Needs "pnpm android:install" first.
+    { name: 'android', testMatch: /android\.spec/ },
   ],
   webServer: {
     command: 'pnpm --filter @cinevyx/web dev',

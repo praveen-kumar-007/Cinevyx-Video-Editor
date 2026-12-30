@@ -1,0 +1,346 @@
+import { type Asset, type Clip, type Id, type Marker, type Project, type Track, newId } from './model';
+import { clipEnd, findClip } from './timeline';
+import { type Rational, ZERO, add, clamp, cmp, div, eq, gt, gte, lt, lte, max, min, rat, sub } from './time';
+
+/**
+ * Every edit to a project is one of these plain-data commands. `applyCommand` is pure: it
+ * returns a new project and never changes its input, so undo is simply "go back to the
+ * previous project" (see history.ts), and a batch is undone in one step.
+ */
+export type Command =
+  | { type: 'setProject'; name?: string; canvas?: { width: number; height: number }; frameRate?: Rational }
+  | { type: 'addAsset'; asset: Asset }
+  | { type: 'removeAsset'; assetId: Id }
+  | { type: 'addTrack'; track: Track; index?: number }
+  | { type: 'removeTrack'; trackId: Id }
+  | { type: 'setTrack'; trackId: Id; name?: string; muted?: boolean; locked?: boolean; hidden?: boolean }
+  | { type: 'moveTrack'; trackId: Id; toIndex: number }
+  | { type: 'insertClips'; items: { trackId: Id; clip: Clip }[]; mode: 'overwrite' | 'ripple' }
+  | { type: 'moveClips'; moves: { clipId: Id; trackId: Id; start: Rational }[]; onOverlap: 'reject' | 'overwrite' }
+  | { type: 'trimClip'; clipId: Id; edge: 'start' | 'end'; to: Rational; mode: 'normal' | 'ripple' | 'roll' }
+  | { type: 'slipClip'; clipId: Id; delta: Rational }
+  | { type: 'slideClip'; clipId: Id; delta: Rational }
+  | { type: 'splitClips'; clipIds: Id[]; at: Rational }
+  | { type: 'deleteClips'; clipIds: Id[]; ripple: boolean }
+  | { type: 'setClip'; clipId: Id; level?: number; linkId?: Id | null }
+  | { type: 'addMarker'; marker: Marker }
+  | { type: 'updateMarker'; markerId: Id; time?: Rational; label?: string; color?: string }
+  | { type: 'removeMarker'; markerId: Id }
+  | { type: 'batch'; commands: Command[] };
+
+export class EditError extends Error {
+  constructor(readonly code: 'not-found' | 'overlap' | 'locked' | 'wrong-track-kind' | 'invalid', message: string) {
+    super(message);
+    this.name = 'EditError';
+  }
+}
+
+/** Shortest clip allowed: one project frame. */
+export const minClipDuration = (p: Project): Rational => div(rat(1), p.frameRate);
+
+const byStart = (a: Clip, b: Clip) => cmp(a.start, b.start);
+
+function mapTrack(p: Project, trackId: Id, fn: (t: Track) => Track): Project {
+  let found = false;
+  const tracks = p.tracks.map((t) => {
+    if (t.id !== trackId) return t;
+    found = true;
+    return fn(t);
+  });
+  if (!found) throw new EditError('not-found', `Track ${trackId} not found`);
+  return { ...p, tracks };
+}
+
+function requireClip(p: Project, clipId: Id) {
+  const hit = findClip(p, clipId);
+  if (!hit) throw new EditError('not-found', `Clip ${clipId} not found`);
+  if (hit.track.locked) throw new EditError('locked', `Track "${hit.track.name}" is locked`);
+  return hit;
+}
+
+function assetKindFits(asset: Asset | undefined, track: Track): boolean {
+  if (!asset) return false;
+  return track.kind === 'audio' ? asset.audio !== null : asset.kind !== 'audio';
+}
+
+/** Removes everything in [start, end) from a list of clips: trims, splits or drops what overlaps. */
+function carve(clips: readonly Clip[], start: Rational, end: Rational): Clip[] {
+  const out: Clip[] = [];
+  for (const c of clips) {
+    const cEnd = clipEnd(c);
+    if (lte(cEnd, start) || gte(c.start, end)) {
+      out.push(c);
+      continue;
+    }
+    if (lt(c.start, start)) out.push({ ...c, duration: sub(start, c.start) });
+    if (gt(cEnd, end)) {
+      const cut = sub(end, c.start);
+      // If both sides survive, the right side is a new clip.
+      out.push({ ...c, id: lt(c.start, start) ? newId('c') : c.id, start: end, duration: sub(cEnd, end), sourceIn: add(c.sourceIn, cut) });
+    }
+  }
+  return out;
+}
+
+function shiftFrom(clips: readonly Clip[], from: Rational, delta: Rational): Clip[] {
+  return clips.map((c) => (gte(c.start, from) ? { ...c, start: add(c.start, delta) } : c));
+}
+
+function assertNoOverlap(track: Track): void {
+  for (let i = 1; i < track.clips.length; i++) {
+    if (gt(clipEnd(track.clips[i - 1]!), track.clips[i]!.start)) throw new EditError('overlap', `Clips overlap on track "${track.name}"`);
+  }
+}
+
+function insertClips(p: Project, items: { trackId: Id; clip: Clip }[], mode: 'overwrite' | 'ripple'): Project {
+  for (const { trackId, clip } of items) {
+    const track = p.tracks.find((t) => t.id === trackId);
+    if (!track) throw new EditError('not-found', `Track ${trackId} not found`);
+    if (track.locked) throw new EditError('locked', `Track "${track.name}" is locked`);
+    if (!assetKindFits(p.assets[clip.assetId], track)) throw new EditError('wrong-track-kind', 'That media does not fit on this kind of track');
+    if (lt(clip.start, ZERO) || lte(clip.duration, ZERO) || lt(clip.sourceIn, ZERO)) throw new EditError('invalid', 'Clip has an invalid position or length');
+    p = mapTrack(p, trackId, (t) => {
+      let clips: Clip[];
+      if (mode === 'ripple') {
+        // A zero-width carve splits whatever sits under the insert point; then everything after moves right.
+        clips = shiftFrom(carve(t.clips, clip.start, clip.start), clip.start, clip.duration);
+      } else {
+        clips = carve(t.clips, clip.start, clipEnd(clip));
+      }
+      const next = { ...t, clips: [...clips, clip].sort(byStart) };
+      assertNoOverlap(next);
+      return next;
+    });
+  }
+  return p;
+}
+
+function moveClips(p: Project, moves: { clipId: Id; trackId: Id; start: Rational }[], onOverlap: 'reject' | 'overwrite'): Project {
+  const moving = moves.map((m) => ({ ...m, hit: requireClip(p, m.clipId) }));
+  const ids = new Set(moves.map((m) => m.clipId));
+  // Lift every moving clip first so they can swap places or move as a group.
+  let next: Project = { ...p, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => !ids.has(c.id)) })) };
+  for (const m of moving) {
+    if (lt(m.start, ZERO)) throw new EditError('invalid', 'A clip cannot start before zero');
+    const moved: Clip = { ...m.hit.clip, start: m.start };
+    next = mapTrack(next, m.trackId, (t) => {
+      if (t.locked) throw new EditError('locked', `Track "${t.name}" is locked`);
+      if (t.kind !== m.hit.track.kind) throw new EditError('wrong-track-kind', 'A clip can only move to a track of the same kind');
+      const base = onOverlap === 'overwrite' ? carve(t.clips, moved.start, clipEnd(moved)) : t.clips;
+      const out = { ...t, clips: [...base, moved].sort(byStart) };
+      assertNoOverlap(out);
+      return out;
+    });
+  }
+  return next;
+}
+
+function trimClip(p: Project, clipId: Id, edge: 'start' | 'end', to: Rational, mode: 'normal' | 'ripple' | 'roll'): Project {
+  const { track, clip, clipIndex } = requireClip(p, clipId);
+  const asset = p.assets[clip.assetId];
+  const minDur = minClipDuration(p);
+  const prev = track.clips[clipIndex - 1];
+  const next = track.clips[clipIndex + 1];
+  const end = clipEnd(clip);
+  // How far the source allows each edge to go (images are unlimited to the right).
+  const sourceMinStart = max(ZERO, sub(clip.start, clip.sourceIn));
+  const sourceMaxEnd = asset && asset.kind !== 'image' ? add(clip.start, sub(asset.duration, clip.sourceIn)) : null;
+  const replace = (clips: Clip[]) => mapTrack(p, track.id, (t) => ({ ...t, clips: clips.sort(byStart) }));
+  const others = track.clips.filter((c) => c.id !== clip.id);
+
+  if (edge === 'end') {
+    let hi = sourceMaxEnd;
+    if (mode === 'roll' && next && eq(next.start, end)) {
+      // Roll: the cut between this clip and the next moves; total length stays the same.
+      const nextLimitLeft = sub(next.start, next.sourceIn);
+      const lo = max(add(clip.start, minDur), nextLimitLeft);
+      const rollHi = sub(clipEnd(next), minDur);
+      const newEnd = clamp(to, lo, hi ? min(hi, rollHi) : rollHi);
+      const d = sub(newEnd, end);
+      return replace([
+        ...others.filter((c) => c.id !== next.id),
+        { ...clip, duration: sub(newEnd, clip.start) },
+        { ...next, start: newEnd, duration: sub(next.duration, d), sourceIn: add(next.sourceIn, d) },
+      ]);
+    }
+    if (mode !== 'ripple' && next) hi = hi ? min(hi, next.start) : next.start;
+    const lo = add(clip.start, minDur);
+    const newEnd = hi ? clamp(to, lo, max(lo, hi)) : max(to, lo);
+    const trimmed = { ...clip, duration: sub(newEnd, clip.start) };
+    if (mode === 'ripple') return replace([...shiftFrom(others, end, sub(newEnd, end)), trimmed]);
+    return replace([...others, trimmed]);
+  }
+
+  // edge === 'start'
+  if (mode === 'roll' && prev && eq(clipEnd(prev), clip.start)) {
+    return trimClip(p, prev.id, 'end', to, 'roll');
+  }
+  if (mode === 'ripple') {
+    // The clip stays where it is; its head is cut or restored and everything after closes up.
+    const d = clamp(sub(to, clip.start), sub(ZERO, clip.sourceIn), sub(clip.duration, minDur));
+    const trimmed = { ...clip, sourceIn: add(clip.sourceIn, d), duration: sub(clip.duration, d) };
+    return replace([...shiftFrom(others, end, sub(ZERO, d)), trimmed]);
+  }
+  const lo = prev ? max(sourceMinStart, clipEnd(prev)) : sourceMinStart;
+  const hi = sub(end, minDur);
+  const newStart = clamp(to, min(lo, hi), hi);
+  const d = sub(newStart, clip.start);
+  return replace([...others, { ...clip, start: newStart, sourceIn: add(clip.sourceIn, d), duration: sub(clip.duration, d) }]);
+}
+
+function slipClip(p: Project, clipId: Id, delta: Rational): Project {
+  const { track, clip } = requireClip(p, clipId);
+  const asset = p.assets[clip.assetId];
+  if (!asset || asset.kind === 'image') return p;
+  const sourceIn = clamp(add(clip.sourceIn, delta), ZERO, max(ZERO, sub(asset.duration, clip.duration)));
+  return mapTrack(p, track.id, (t) => ({ ...t, clips: t.clips.map((c) => (c.id === clipId ? { ...c, sourceIn } : c)) }));
+}
+
+function slideClip(p: Project, clipId: Id, delta: Rational): Project {
+  const { track, clip, clipIndex } = requireClip(p, clipId);
+  const minDur = minClipDuration(p);
+  const end = clipEnd(clip);
+  const prev = track.clips[clipIndex - 1];
+  const next = track.clips[clipIndex + 1];
+  const prevTouches = !!prev && eq(clipEnd(prev), clip.start);
+  const nextTouches = !!next && eq(next.start, end);
+  const remaining = (c: Clip): Rational | null => {
+    const a = p.assets[c.assetId];
+    return a && a.kind !== 'image' ? sub(a.duration, add(c.sourceIn, c.duration)) : null;
+  };
+  // Furthest right: the next clip must keep one frame, and a touching previous clip needs source to extend.
+  let maxRight = next ? (nextTouches ? sub(next.duration, minDur) : sub(next.start, end)) : null;
+  if (prevTouches) {
+    const r = remaining(prev!);
+    if (r) maxRight = maxRight ? min(maxRight, r) : r;
+  }
+  // Furthest left: mirror image.
+  let maxLeft = prev ? (prevTouches ? sub(prev.duration, minDur) : sub(clip.start, clipEnd(prev))) : clip.start;
+  if (nextTouches) maxLeft = min(maxLeft, next!.sourceIn);
+  const d = clamp(delta, sub(ZERO, maxLeft), maxRight ?? delta);
+  if (eq(d, ZERO)) return p;
+  const clips = track.clips.map((c) => {
+    if (c.id === clip.id) return { ...c, start: add(c.start, d) };
+    if (prevTouches && c.id === prev!.id) return { ...c, duration: add(c.duration, d) };
+    if (nextTouches && c.id === next!.id) return { ...c, start: add(c.start, d), duration: sub(c.duration, d), sourceIn: add(c.sourceIn, d) };
+    return c;
+  });
+  return mapTrack(p, track.id, (t) => {
+    const out = { ...t, clips: clips.sort(byStart) };
+    assertNoOverlap(out);
+    return out;
+  });
+}
+
+function splitClips(p: Project, clipIds: Id[], at: Rational): Project {
+  // Right-hand pieces of linked clips stay linked to each other under a new link id.
+  const newLinks = new Map<Id, Id>();
+  for (const id of clipIds) {
+    const hit = findClip(p, id);
+    if (!hit || hit.track.locked) continue;
+    const { track, clip } = hit;
+    if (lte(at, clip.start) || gte(at, clipEnd(clip))) continue;
+    const cut = sub(at, clip.start);
+    let linkId = clip.linkId;
+    if (linkId) {
+      if (!newLinks.has(linkId)) newLinks.set(linkId, newId('l'));
+      linkId = newLinks.get(linkId)!;
+    }
+    const right: Clip = { ...clip, id: newId('c'), start: at, duration: sub(clip.duration, cut), sourceIn: add(clip.sourceIn, cut), linkId };
+    p = mapTrack(p, track.id, (t) => ({
+      ...t,
+      clips: [...t.clips.map((c) => (c.id === clip.id ? { ...c, duration: cut } : c)), right].sort(byStart),
+    }));
+  }
+  return p;
+}
+
+function deleteClips(p: Project, clipIds: Id[], ripple: boolean): Project {
+  const ids = new Set(clipIds);
+  return {
+    ...p,
+    tracks: p.tracks.map((t) => {
+      if (t.locked || !t.clips.some((c) => ids.has(c.id))) return t;
+      if (!ripple) return { ...t, clips: t.clips.filter((c) => !ids.has(c.id)) };
+      let removed = ZERO;
+      const clips: Clip[] = [];
+      for (const c of t.clips) {
+        if (ids.has(c.id)) removed = add(removed, c.duration);
+        else clips.push(eq(removed, ZERO) ? c : { ...c, start: sub(c.start, removed) });
+      }
+      return { ...t, clips };
+    }),
+  };
+}
+
+export function applyCommand(p: Project, cmd: Command): Project {
+  switch (cmd.type) {
+    case 'batch':
+      return cmd.commands.reduce(applyCommand, p);
+    case 'setProject':
+      return { ...p, name: cmd.name ?? p.name, canvas: cmd.canvas ?? p.canvas, frameRate: cmd.frameRate ?? p.frameRate };
+    case 'addAsset':
+      return { ...p, assets: { ...p.assets, [cmd.asset.id]: cmd.asset } };
+    case 'removeAsset': {
+      const { [cmd.assetId]: _gone, ...assets } = p.assets;
+      return { ...p, assets, tracks: p.tracks.map((t) => ({ ...t, clips: t.clips.filter((c) => c.assetId !== cmd.assetId) })) };
+    }
+    case 'addTrack': {
+      const tracks = [...p.tracks];
+      tracks.splice(cmd.index ?? tracks.length, 0, cmd.track);
+      return { ...p, tracks };
+    }
+    case 'removeTrack':
+      return { ...p, tracks: p.tracks.filter((t) => t.id !== cmd.trackId) };
+    case 'setTrack':
+      return mapTrack(p, cmd.trackId, (t) => ({
+        ...t,
+        name: cmd.name ?? t.name,
+        muted: cmd.muted ?? t.muted,
+        locked: cmd.locked ?? t.locked,
+        hidden: cmd.hidden ?? t.hidden,
+      }));
+    case 'moveTrack': {
+      const from = p.tracks.findIndex((t) => t.id === cmd.trackId);
+      if (from < 0) throw new EditError('not-found', `Track ${cmd.trackId} not found`);
+      const tracks = [...p.tracks];
+      const [t] = tracks.splice(from, 1);
+      tracks.splice(Math.max(0, Math.min(tracks.length, cmd.toIndex)), 0, t!);
+      return { ...p, tracks };
+    }
+    case 'insertClips':
+      return insertClips(p, cmd.items, cmd.mode);
+    case 'moveClips':
+      return moveClips(p, cmd.moves, cmd.onOverlap);
+    case 'trimClip':
+      return trimClip(p, cmd.clipId, cmd.edge, cmd.to, cmd.mode);
+    case 'slipClip':
+      return slipClip(p, cmd.clipId, cmd.delta);
+    case 'slideClip':
+      return slideClip(p, cmd.clipId, cmd.delta);
+    case 'splitClips':
+      return splitClips(p, cmd.clipIds, cmd.at);
+    case 'deleteClips':
+      return deleteClips(p, cmd.clipIds, cmd.ripple);
+    case 'setClip': {
+      const { track } = requireClip(p, cmd.clipId);
+      return mapTrack(p, track.id, (t) => ({
+        ...t,
+        clips: t.clips.map((c) =>
+          c.id === cmd.clipId ? { ...c, level: cmd.level ?? c.level, linkId: cmd.linkId === undefined ? c.linkId : cmd.linkId } : c,
+        ),
+      }));
+    }
+    case 'addMarker':
+      return { ...p, markers: [...p.markers, cmd.marker].sort((a, b) => cmp(a.time, b.time)) };
+    case 'updateMarker':
+      return {
+        ...p,
+        markers: p.markers
+          .map((m) => (m.id === cmd.markerId ? { ...m, time: cmd.time ?? m.time, label: cmd.label ?? m.label, color: cmd.color ?? m.color } : m))
+          .sort((a, b) => cmp(a.time, b.time)),
+      };
+    case 'removeMarker':
+      return { ...p, markers: p.markers.filter((m) => m.id !== cmd.markerId) };
+  }
+}

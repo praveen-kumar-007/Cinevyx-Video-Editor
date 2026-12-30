@@ -8,9 +8,11 @@ See PLAN.md for architecture and FEATURES.md for per-platform status.
 Tools live in `C:\Users\impra\cinevyx-tools`:
 - `jdk21` (set `JAVA_HOME` to it for Android builds)
 - `android-sdk` (set `ANDROID_HOME` to it)
-- `ffmpeg\bin\ffmpeg.exe`, `ffprobe.exe` (LGPL build; used by tests and bundled in the Windows app)
+- `ffmpeg\bin\ffmpeg.exe`, `ffprobe.exe` (LGPL static build; used by tests and to generate test media)
+- `ffmpeg-shared\bin` (LGPL shared-library build; copied into the Windows app by `prepare-ffmpeg`)
 
-`scripts/env.ps1` and `scripts/env.sh` set these variables. Root scripts call them automatically.
+`scripts/env.ps1` and `scripts/env.sh` set these variables for manual shell work. The build and
+test scripts find the tools themselves (`scripts/tools.mjs`, `apps/android/scripts/gradle.mjs`).
 
 ## Commands (run from the repo root)
 
@@ -20,11 +22,15 @@ Tools live in `C:\Users\impra\cinevyx-tools`:
 | `pnpm dev` | Web app dev server with isolation headers |
 | `pnpm build` | Type-check and build all packages and the web app |
 | `pnpm test` | Vitest unit tests |
-| `pnpm test:e2e` | Playwright tests in Chrome (desktop and phone sizes) |
+| `pnpm test:e2e` | Playwright tests in system Chrome (desktop and phone sizes); starts the dev server itself |
+| `pnpm test:exe` | Same checks inside the Electron app. Needs `pnpm build` first. Set `CINEVYX_EXE` to a packaged .exe to test that instead |
+| `pnpm android:install` | Install and start the debug .apk on a USB-connected phone |
+| `pnpm test:android` | Same checks inside the app on that phone (skips if none is connected) |
+| `node scripts/gen-icons.mjs` | Regenerate PNG icons from `apps/web/public/icon.svg` |
 | `pnpm typecheck` | TypeScript strict check across the workspace |
 | `pnpm media:gen` | Generate test videos into `test-media/` |
-| `pnpm build:exe` | Windows installer |
-| `pnpm build:apk` | Android debug .apk |
+| `pnpm build:exe` | Windows installer in `apps/desktop/release/` |
+| `pnpm build:apk` | Android debug .apk in `apps/android/android/app/build/outputs/apk/debug/` |
 | `pnpm build:aab` | Android release .aab |
 
 ## Architecture rules (do not break)
@@ -60,3 +66,19 @@ Tools live in `C:\Users\impra\cinevyx-tools`:
 - Interface text goes through the i18n tables (English and Hindi); no hard-coded UI strings.
 - Project format changes need a version bump and a migration with a test.
 - Commit at the end of each milestone, and at stable points inside one.
+
+## Things that bit us (keep in mind)
+
+- pnpm 12 rejects packages published in the last day (`minimumReleaseAge`). Pin the previous
+  version instead of relaxing the policy. Install scripts must be allowed in
+  `pnpm-workspace.yaml` (`allowBuilds`); Electron's binary is fetched by
+  `node apps/desktop/node_modules/electron/install.js` if the script did not run.
+- Mediabunny: pass bitrates as `new Quality({ bitrate })`. `new Quality(number)` is a quality
+  factor, not a bitrate.
+- Playwright's `_electron.launch` cannot attach to the packaged .exe; the test connects over
+  `--remote-debugging-port` instead.
+- Tests use system Chrome (`channel: 'chrome'`); bundled Chromium has no H.264 or AAC.
+- The network on this PC drops connections. Retry downloads; do not assume a failure is real
+  until it repeats.
+- The WGSL and GLSL shaders are hand-paired (`packages/engine/src/render/shaders.ts`). Change
+  both together; the "WebGL2 fallback draws the same picture" test guards parity.

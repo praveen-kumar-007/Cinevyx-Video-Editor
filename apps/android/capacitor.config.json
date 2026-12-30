@@ -1,0 +1,11 @@
+{
+  "appId": "com.cinevyx.editor",
+  "appName": "Cinevyx",
+  "webDir": "../web/dist",
+  "android": {
+    "backgroundColor": "#0d0f14"
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

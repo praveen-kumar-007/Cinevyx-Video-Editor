@@ -1,9 +1,8 @@
 import { type ChildProcess, spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { type Browser, type ElectronApplication, type Page, _electron, chromium, expect, test } from '@playwright/test';
-import { brightness, exportToDisk, ffprobe, meanDiff, media, outDir, snapshot } from './helpers';
+import { brightness, exportToDisk, ffprobe, meanDiff, media, openBytes, outDir, snapshot } from './helpers';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 /** Set CINEVYX_EXE to the installed or unpacked .exe to test the packaged app instead of the source tree. */
@@ -44,19 +43,6 @@ test.afterAll(async () => {
   child?.kill();
 });
 
-async function openBytes(file: string): Promise<void> {
-  const b64 = readFileSync(file).toString('base64');
-  const name = file.split(/[\\/]/).pop()!;
-  await page.evaluate(
-    async ([b64, name]) => {
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
-      await (globalThis as any).__cinevyx.controller.openFile(new File([bytes], name, { type: 'video/mp4' }));
-    },
-    [b64, name] as const,
-  );
-  await expect(page.getByTestId('clip-panel')).toContainText(name);
-}
-
 test('Windows app starts isolated, with GPU rendering, on-disk SQLite and native helpers', async () => {
   expect(await page.evaluate(() => location.protocol)).toBe('app:');
   expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
@@ -68,7 +54,7 @@ test('Windows app starts isolated, with GPU rendering, on-disk SQLite and native
 });
 
 test('Windows app decodes, previews and exports; native FFprobe accepts the result', async () => {
-  await openBytes(media('landscape-720p30.mp4'));
+  await openBytes(page, media('landscape-720p30.mp4'));
   const before = await snapshot(page, 2, 1);
   expect(brightness(before)).toBeGreaterThan(20);
 
@@ -88,7 +74,7 @@ test('Windows app decodes, previews and exports; native FFprobe accepts the resu
   expect(native.streams.find((s: { type: string }) => s.type === 'video')).toMatchObject({ codec: 'h264', width: 1280, height: 720, frames: 150 });
   expect(native.streams.some((s: { type: string; codec: string }) => s.type === 'audio' && s.codec === 'aac')).toBe(true);
 
-  await openBytes(path);
+  await openBytes(page, path);
   expect(meanDiff(before, await snapshot(page, 2, 1))).toBeLessThan(8);
   await page.screenshot({ path: join(outDir, packagedExe ? 'windows-packaged.png' : 'windows-app.png') });
 });
