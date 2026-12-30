@@ -6,7 +6,7 @@ import {
 } from '@cinevyx/core';
 import { EngineClient, EngineError, type ExportSettings, type FxDef, type MediaInfo, type RendererBackend, type Snapshot, getFx, instantiateFx, registerBuiltinFx } from '@cinevyx/engine';
 import { SpeechToText, type SttModel } from '@cinevyx/ai';
-import { type DbClient, type ExportTarget, findProblems, getPlatform } from '@cinevyx/platform';
+import { type DbClient, type ExportTarget, findProblems, getPlatform, type PickSource } from '@cinevyx/platform';
 import { type Lang, type MessageKey, isMessageKey } from './i18n';
 import { type AssetUi, type Notice, type ProjectSummary, selectProject, useStore } from './store';
 
@@ -98,6 +98,7 @@ class Controller {
       const caps = await this.platform.detectCapabilities();
       const problems = findProblems(caps);
       this.set({ caps, problems });
+      void this.platform.mediaSources().then((pickSources) => this.set({ pickSources }), () => undefined);
       // Asked in a worker beside start-up, so the first screen does not wait for the answer.
       this.limits = this.platform.detectEncoders().then(
         (support) => {
@@ -514,8 +515,8 @@ class Controller {
 
   // ---------------------------------------------------------------- media
 
-  async pickAndImport(): Promise<void> {
-    const files = await this.platform.pickMediaFiles();
+  async pickAndImport(source?: PickSource): Promise<void> {
+    const files = await this.platform.pickMediaFiles(source);
     if (files.length) await this.importFiles(files);
   }
 

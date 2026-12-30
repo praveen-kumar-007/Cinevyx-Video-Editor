@@ -67,13 +67,18 @@ export interface DbClient {
   exec(sql: string, params?: readonly (string | number | null | Uint8Array)[]): Promise<Record<string, unknown>[]>;
 }
 
+/** `gallery`: the phone's photo and video picker. `files`: the file browser (also the only way to pick sound files). */
+export type PickSource = 'gallery' | 'files';
+
 export interface Platform {
   readonly kind: PlatformKind;
   detectCapabilities(): Promise<Capabilities>;
   /** Slow part of detection: what the encoders support and at what sizes. Runs beside start-up. */
   detectEncoders(): Promise<Pick<Capabilities, 'encode' | 'maxEncode'>>;
-  /** Opens the system file picker. Returns an empty list if the user cancels. */
-  pickMediaFiles(): Promise<File[]>;
+  /** Where media can be picked from on this device. More than one means the interface asks the user. */
+  mediaSources(): Promise<PickSource[]>;
+  /** Opens the system picker (the gallery or the file browser). Returns an empty list if the user cancels. */
+  pickMediaFiles(source?: PickSource): Promise<File[]>;
   /** Where an export will be written. Returns null if the user cancels. */
   createExportTarget(suggestedName: string, mime: string, description?: string): Promise<ExportTarget | null>;
   /** Lets the user choose a `.cinevyx` project file. Null if they cancel. */

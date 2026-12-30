@@ -1,6 +1,6 @@
 import { type History, type Id, type Project, type Rational, ZERO } from '@cinevyx/core';
 import type { ExportResult, RendererBackend } from '@cinevyx/engine';
-import type { Capabilities, CapabilityProblem, ExportTarget, ProbeResult } from '@cinevyx/platform';
+import type { Capabilities, CapabilityProblem, ExportTarget, PickSource, ProbeResult } from '@cinevyx/platform';
 import { create } from 'zustand';
 import type { Lang, MessageKey } from './i18n';
 
@@ -57,6 +57,8 @@ export interface AppState {
   problems: CapabilityProblem[];
   backend: RendererBackend | null;
   dbPersistent: boolean | null;
+  /** Where media can be picked from. With more than one, Import asks (gallery or files). */
+  pickSources: PickSource[];
   view: 'home' | 'editor';
   projects: ProjectSummary[];
   history: History | null;
@@ -106,6 +108,7 @@ export const useStore = create<AppState>(() => ({
   problems: [],
   backend: null,
   dbPersistent: null,
+  pickSources: ['files'],
   view: 'home',
   projects: [],
   history: null,

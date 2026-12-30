@@ -16,6 +16,9 @@ export function MediaPanel() {
   const assetUi = useStore((s) => s.assetUi);
   const importing = useStore((s) => s.importing);
   const [over, setOver] = useState(false);
+  const sources = useStore((s) => s.pickSources);
+  const [choosing, setChoosing] = useState(false);
+  const askSource = sources.length > 1;
   const list = Object.values(assets ?? {});
 
   return (
@@ -40,10 +43,45 @@ export function MediaPanel() {
             <Icon name="text" size={15} />
             {t('media.text')}
           </button>
-          <button type="button" data-testid="import" className="cx-btn-primary cx-btn-sm" onClick={() => void controller.pickAndImport()}>
-            <Icon name="plus" size={16} />
-            {t('media.import')}
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              data-testid="import"
+              aria-haspopup={askSource ? 'menu' : undefined}
+              aria-expanded={askSource ? choosing : undefined}
+              className="cx-btn-primary cx-btn-sm"
+              onClick={() => (askSource ? setChoosing((v) => !v) : void controller.pickAndImport())}
+            >
+              <Icon name="plus" size={16} />
+              {t('media.import')}
+            </button>
+            {askSource && choosing && (
+              <>
+                <button type="button" aria-label={t('common.cancel')} className="fixed inset-0 z-40 cursor-default" onClick={() => setChoosing(false)} />
+                <div role="menu" data-testid="import-menu" className="absolute right-0 top-full z-50 mt-1.5 flex w-52 flex-col gap-1 rounded-xl border border-line bg-surface-2 p-1.5 shadow-xl shadow-black/50">
+                  {sources.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      role="menuitem"
+                      data-testid={`import-${s}`}
+                      className="flex min-h-12 items-center gap-3 rounded-lg px-3 text-left text-sm text-text hover:bg-line"
+                      onClick={() => {
+                        setChoosing(false);
+                        void controller.pickAndImport(s);
+                      }}
+                    >
+                      <Icon name={s === 'gallery' ? 'image' : 'folder'} size={18} />
+                      <span className="flex flex-col leading-tight">
+                        {t(`media.from.${s}`)}
+                        <span className="text-[11px] text-muted">{t(`media.from.${s}.hint`)}</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">

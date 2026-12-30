@@ -1,6 +1,6 @@
 import { detectCapabilities, detectEncoders } from './capabilities';
 import { openDbClient } from './db/client';
-import type { Capabilities, DbClient, ExportTarget, Platform, PlatformKind, ProbeResult } from './types';
+import type { Capabilities, DbClient, ExportTarget, PickSource, Platform, PlatformKind, ProbeResult } from './types';
 
 const MEDIA_ACCEPT = 'video/*,audio/*,image/*,.mkv,.mov,.mts,.m2ts';
 
@@ -18,7 +18,12 @@ export class WebPlatform implements Platform {
     return detectCapabilities(this.kind, this.nativeExport);
   }
 
-  pickMediaFiles(): Promise<File[]> {
+  async mediaSources(): Promise<PickSource[]> {
+    return ['files'];
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  pickMediaFiles(_source?: PickSource): Promise<File[]> {
     return this.pick(MEDIA_ACCEPT, true);
   }
 
@@ -27,7 +32,7 @@ export class WebPlatform implements Platform {
     return (await this.pick('.cinevyx,application/zip,application/octet-stream', false))[0] ?? null;
   }
 
-  private pick(accept: string, multiple: boolean): Promise<File[]> {
+  protected pick(accept: string, multiple: boolean): Promise<File[]> {
     return new Promise((resolve) => {
       const input = document.createElement('input');
       input.type = 'file';

@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Base64
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
 import com.getcapacitor.JSObject
 import com.getcapacitor.Plugin
@@ -27,6 +28,24 @@ class CinevyxFilesPlugin : Plugin() {
     private class Save(val uri: Uri, val stream: OutputStream, val mime: String, val pending: Boolean)
 
     private val saves = ConcurrentHashMap<String, Save>()
+
+    /** Whether this phone has a gallery picker. Without one, Import goes straight to the Files app. */
+    @PluginMethod
+    fun mediaSources(call: PluginCall) {
+        val gallery = try {
+            ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context)
+        } catch (e: Exception) {
+            false
+        }
+        call.resolve(JSObject().put("gallery", gallery))
+    }
+
+    /** Chooses where the next file chooser opens: "gallery" or "files". */
+    @PluginMethod
+    fun setPickSource(call: PluginCall) {
+        GalleryChromeClient.nextSource = call.getString("source")
+        call.resolve()
+    }
 
     @PluginMethod
     fun beginSave(call: PluginCall) {
