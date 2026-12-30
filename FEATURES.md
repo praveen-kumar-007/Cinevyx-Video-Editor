@@ -27,8 +27,8 @@ Windows runs the same web build inside Electron. A Windows cell says "done" only
 | Compound clips | 2 | none | none | none | |
 | Multicam | 3 | none | none | none | |
 | Undo and redo for every edit | 1 | done | done | partial | Drags and batches undo as one step. Android: in the .apk, not yet run on a device |
-| Keyframes on every property | 2 | partial | partial | partial | Position, size, rotation, opacity and volume, with linear, hold and Bezier easing; survive split and trim. Text style and crop are not keyframable yet. Windows and Android: same build, not separately tested |
-| Bezier graph editor | 2 | none | none | none | Easing curves exist in the model; no graph editor interface yet |
+| Keyframes on every property | 2 | partial | partial | partial | Position, size, rotation, opacity, volume and every effect setting. Diamonds on the clip can be dragged to retime, clicked to jump to, double-clicked to remove; previous and next buttons and shortcuts; auto-keyframe mode. Text style and crop are not keyframable yet. Windows and Android: same build, not separately tested there |
+| Bezier graph editor | 2 | partial | partial | partial | Seven easing presets (including overshoot and pull-back) and a curve editor with two draggable handles per keyframe. It edits the easing between two keyframes; there is no multi-keyframe value graph yet. Windows and Android: same build, not separately tested there |
 | Speed 0.1x to 100x | 2 | done | partial | partial | Slider and presets; later clips move; trim, split and keyframes follow. Sound changes pitch with speed (no pitch correction yet). Windows and Android: same build, not separately tested there |
 | Speed curves | 2 | none | none | none | Constant speed only |
 | Reverse | 2 | partial | partial | partial | Picture plays backwards in preview and export. A reversed clip is silent: reverse audio is not built |

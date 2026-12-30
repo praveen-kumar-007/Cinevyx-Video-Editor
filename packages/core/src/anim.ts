@@ -1,5 +1,5 @@
-import type { Anim, Ease, Keyframe } from './model';
-import { type Rational, ZERO, cmp, eq, sub, toSeconds } from './time';
+import type { Anim, Clip, Ease, Keyframe } from './model';
+import { type Rational, ZERO, add, cmp, eq, sub, toSeconds } from './time';
 
 // Keys may lie before the clip's start or after its end. That is deliberate: trimming or
 // splitting a clip only shifts key times, so the animation over the remaining pictures is
@@ -79,4 +79,46 @@ export function setEase(a: Anim, t: Rational, ease: Ease): Anim {
 export function shiftKeys(a: Anim, delta: Rational): Anim {
   if (!hasKeys(a) || eq(delta, ZERO)) return a;
   return { v: a.v, keys: a.keys!.map((k) => ({ ...k, t: sub(k.t, delta) })) };
+}
+
+/** Moves the key at `from` to `to`, replacing a key already there. */
+export function moveKey(a: Anim, from: Rational, to: Rational): Anim {
+  const key = keyAt(a, from);
+  if (!key || eq(from, to)) return a;
+  const keys = a.keys!.filter((k) => !eq(k.t, from) && !eq(k.t, to));
+  keys.push({ ...key, t: to });
+  keys.sort((p, q) => cmp(p.t, q.t));
+  return { v: a.v, keys };
+}
+
+/** Named easings. The curves with values beyond 0..1 overshoot or pull back before moving. */
+export const EASES: Record<'linear' | 'hold' | 'easeIn' | 'easeOut' | 'easeInOut' | 'overshoot' | 'anticipate', Ease> = {
+  linear: 'linear',
+  hold: 'hold',
+  easeIn: [0.42, 0, 1, 1],
+  easeOut: [0, 0, 0.58, 1],
+  easeInOut: [0.42, 0, 0.58, 1],
+  overshoot: [0.34, 1.56, 0.64, 1],
+  anticipate: [0.36, -0.56, 0.66, 1],
+};
+
+/** Every animated number of a clip: transform, volume and effect settings. */
+export function clipAnims(clip: Clip): Anim[] {
+  const tr = clip.transform;
+  return [tr.x, tr.y, tr.scale, tr.rotation, tr.opacity, ...(clip.kind === 'media' ? [clip.volume] : []), ...clip.effects.flatMap((e) => Object.values(e.values))];
+}
+
+/** Timeline times of all keyframes on a clip, in order, without duplicates. */
+export function clipKeyTimes(clip: Clip): Rational[] {
+  const out: Rational[] = [];
+  for (const an of clipAnims(clip)) for (const k of an.keys ?? []) if (!out.some((t) => eq(t, k.t))) out.push(k.t);
+  return out.sort(cmp).map((t) => add(clip.start, t));
+}
+
+/** The easing of the keys at clip-relative time `t`, if they agree; null if there is no key or they differ. */
+export function easeAt(clip: Clip, t: Rational): Ease | null {
+  const eases = clipAnims(clip).map((an) => keyAt(an, t)?.ease).filter((e): e is Ease => e !== undefined);
+  if (eases.length === 0) return null;
+  const same = eases.every((e) => JSON.stringify(e) === JSON.stringify(eases[0]));
+  return same ? eases[0]! : null;
 }

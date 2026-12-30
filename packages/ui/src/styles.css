@@ -85,7 +85,9 @@ input, textarea { user-select: text; }
   .cx-fx-thumb { @apply flex h-[60px] w-full items-center justify-center overflow-hidden rounded-md bg-black; }
   .cx-left-tab { @apply flex flex-1 items-center justify-center gap-1 border-b-2 border-transparent px-1 py-2 text-[11px] font-medium text-muted hover:text-text; }
   .cx-left-tab-on { @apply border-accent text-text; }
-  .cx-key-dot { @apply pointer-events-none absolute bottom-0.5 h-2 w-2 -translate-x-1/2 rotate-45 bg-warn; }
+  .cx-key-dot { @apply absolute bottom-0.5 z-10 h-2.5 w-2.5 -translate-x-1/2 rotate-45 cursor-ew-resize border border-bg bg-warn hover:bg-text; touch-action: none; }
+  .cx-key-dot-on { @apply bg-text ring-2 ring-warn; }
+  @media (pointer: coarse) { .cx-key-dot { @apply h-4 w-4; } }
   .cx-color { @apply h-9 w-11 shrink-0 cursor-pointer rounded-lg border border-line bg-surface-2 p-0.5; }
   .cx-textarea { @apply min-h-16 w-full resize-y rounded-lg border border-line bg-surface-2 px-2.5 py-2 text-sm font-normal text-text focus-visible:outline-2 focus-visible:outline-accent; }
   .cx-clip-selected { @apply border-text ring-2 ring-accent-strong; z-index: 5; }

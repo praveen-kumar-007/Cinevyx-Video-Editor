@@ -1,5 +1,5 @@
 import {
-  type Anim, type Clip, type Command, type Id, type Project, type Rational, type Track, ZERO, add, clipEnd, findClip, fromSeconds, lt, max, projectDuration,
+  type Clip, type Command, clipKeyTimes, type Id, type Project, type Rational, type Track, ZERO, add, clipEnd, findClip, fromSeconds, lt, max, projectDuration,
   snap, snapPoints, snapToFrame, sub, toSeconds, withLinked,
 } from '@cinevyx/core';
 import { type PointerEvent as ReactPointerEvent, memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -86,6 +86,60 @@ function drawClip(canvas: HTMLCanvasElement, clip: Clip, ui: AssetUi | undefined
   }
 }
 
+/**
+ * One keyframe on a selected clip. Click to jump to it, drag to retime it (every setting keyed
+ * at that moment moves together), double-click to remove it.
+ */
+function KeyDot({ clip, at, zoom, width, locked }: { clip: Clip; at: Rational; zoom: number; width: number; locked: boolean }) {
+  const x = toSeconds(sub(at, clip.start)) * zoom;
+  const here = useStore((s) => s.time.n === at.n && s.time.d === at.d);
+  if (x < -1 || x > width + 1) return null;
+  const down = (e: ReactPointerEvent) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    const base = controller.project;
+    if (!base || locked) return;
+    const el = e.currentTarget as HTMLElement;
+    el.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    let last: Command | null = null;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      if (!last && Math.abs(dx) < 3) return;
+      const s = useStore.getState();
+      let to = add(at, fromSeconds(dx / s.zoom));
+      // Snap to the playhead, then to whole frames; stay inside the clip.
+      if (s.snapping) to = snap(to, [s.time], fromSeconds(SNAP_PX / s.zoom)).time;
+      to = snapToFrame(max(clip.start, to), base.frameRate);
+      if (lt(clipEnd(clip), to)) to = clipEnd(clip);
+      last = { type: 'moveKeys', clipId: clip.id, from: at, to };
+      controller.setDraft(last);
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+      if (last) controller.commitDraft(last, 'history.key-move');
+      else controller.seek(at);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+  return (
+    <span
+      data-testid="key-dot"
+      className={`cx-key-dot ${here ? 'cx-key-dot-on' : ''}`}
+      style={{ left: x }}
+      onPointerDown={down}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        controller.edit({ type: 'removeKeysAt', clipId: clip.id, at }, 'history.key-delete');
+      }}
+    />
+  );
+}
+
 interface ClipViewProps {
   clip: Clip;
   trackKind: Track['kind'];
@@ -124,7 +178,7 @@ const ClipView = memo(function ClipView({ clip, trackKind, name, ui, zoom, view,
       {drawW > 0 && <canvas ref={canvas} className="pointer-events-none absolute top-0 h-full" style={{ left: from, width: drawW }} />}
       {clip.transitionIn && <span data-testid="transition-mark" className="cx-transition-mark" style={{ width: Math.max(10, (toSeconds(clip.transitionIn.duration) * zoom) / 2) }} />}
       {width > 36 && <span className="cx-clip-label">{clip.effects.length > 0 ? `✦ ${name}` : name}</span>}
-      {selected && keyTimes(clip).map((sec) => (sec >= 0 && sec * zoom <= width ? <span key={sec} data-testid="key-dot" className="cx-key-dot" style={{ left: sec * zoom }} /> : null))}
+      {selected && clipKeyTimes(clip).map((at, i) => <KeyDot key={i} clip={clip} at={at} zoom={zoom} width={width} locked={locked} />)}
       {!locked && width > 14 && (
         <>
           <span className="cx-clip-handle left-0" data-testid="trim-start" onPointerDown={(e) => onPointerDown(e, clip, 'trim-start')} />
@@ -145,13 +199,6 @@ function clipName(clip: Clip, project: Project, adjust: string): string {
   const rate = toSeconds(clip.speed);
   const tags = [clip.freeze ? '❄' : '', rate !== 1 ? `${Number(rate.toFixed(2))}x` : '', clip.reverse ? '◀' : ''].filter(Boolean).join(' ');
   return tags ? `${tags} ${name}` : name;
-}
-
-/** Clip-relative times (seconds) of every keyframe on a clip, without duplicates. */
-function keyTimes(clip: Clip): number[] {
-  const tr = clip.transform;
-  const anims: Anim[] = [tr.x, tr.y, tr.scale, tr.rotation, tr.opacity, ...(clip.kind === 'media' ? [clip.volume] : []), ...clip.effects.flatMap((e) => Object.values(e.values))];
-  return [...new Set(anims.flatMap((a) => (a.keys ?? []).map((k) => toSeconds(k.t))))];
 }
 
 /** Builds the command for the drag in progress, with snapping. Pure: always starts from `base`. */

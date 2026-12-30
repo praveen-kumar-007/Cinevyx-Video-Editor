@@ -72,6 +72,8 @@ export interface AppState {
   zoom: number;
   snapping: boolean;
   ripple: boolean;
+  /** When on, changing a setting at the playhead records a keyframe there. */
+  autoKey: boolean;
   saveState: 'saved' | 'saving' | 'unsaved';
   exportOpen: boolean;
   exportState: ExportState;
@@ -117,6 +119,7 @@ export const useStore = create<AppState>(() => ({
   zoom: 60,
   snapping: true,
   ripple: false,
+  autoKey: false,
   saveState: 'saved',
   exportOpen: false,
   exportState: { phase: 'idle' },

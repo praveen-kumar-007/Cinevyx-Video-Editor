@@ -32,6 +32,7 @@ const COMMANDS = `Each command is an object with a "type". Times are seconds (nu
 - {type:"slipClip", clipId, delta}   {type:"slideClip", clipId, delta}
 - {type:"setSpeed", clipId, speed, reverse?}   (speed 0.1 to 100; later clips on the track move)
 - {type:"setProp", clipId, prop:"x"|"y"|"scale"|"rotation"|"opacity"|"volume", value, at, key?:true}   (key:true writes a keyframe at "at")
+- {type:"moveKeys", clipId, from, to}   {type:"removeKeysAt", clipId, at}   {type:"setKeysEase", clipId, at, ease}   (act on every keyframe the clip has at that time; ease may be "linear", "hold" or [x1,y1,x2,y2], e.g. [0.34,1.56,0.64,1] overshoots)
 - {type:"toggleKey", clipId, prop, at}   {type:"setEase", clipId, prop, at, ease:"linear"|"hold"|[x1,y1,x2,y2]}
 - {type:"setText", clipId, text:{content?, font?, weight?, size?, color?, align?, strokeWidth?, strokeColor?, shadowBlur?, shadowOffset?, shadowColor?, background?}}
 - {type:"setAudio", clipId, audio:{fadeIn?, fadeOut? (seconds), eqLow?, eqMid?, eqHigh? (dB, -12..12), compressor?, compThreshold? (dB), compRatio?, gate?, gateThreshold? (dB)}}

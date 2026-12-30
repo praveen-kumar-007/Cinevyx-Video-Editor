@@ -34,6 +34,8 @@ function useShortcuts(): void {
       else if (key === 's') controller.splitAtPlayhead();
       else if (key === 'delete' || key === 'backspace') controller.deleteSelection(e.shiftKey || s.ripple);
       else if (key === 'm') controller.addMarker();
+      else if (e.key === '[') controller.keyNav(-1);
+      else if (e.key === ']') controller.keyNav(1);
       else if (key === 'n') useStore.setState({ snapping: !s.snapping });
       else if (key === 'escape') useStore.setState({ selection: [] });
       else handled = false;

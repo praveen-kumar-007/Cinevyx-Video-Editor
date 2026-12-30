@@ -1,6 +1,6 @@
-import { type AnimProp, BLEND_MODES, type BlendMode, type Clip, type Command, type EffectInstance, type MediaClip, type Rational, type TextClip, type TextProps, clamp, clipEnd, div, evalAnim, findClip, hasKeys, keyAt, rat, sub, toSeconds, toTimecode } from '@cinevyx/core';
+import { type AnimProp, BLEND_MODES, type BlendMode, type Clip, type Command, EASES, type Ease, clipKeyTimes, easeAt, type EffectInstance, type MediaClip, type Rational, type TextClip, type TextProps, clamp, clipEnd, div, evalAnim, findClip, hasKeys, keyAt, rat, sub, toSeconds, toTimecode } from '@cinevyx/core';
 import { FONT_FAMILIES, type ParamDef } from '@cinevyx/engine';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { type PointerEvent as ReactPointerEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { controller } from '../controller';
 import { type MessageKey, useT } from '../i18n';
 import { useProject, useStore } from '../store';
@@ -154,7 +154,7 @@ function PropSlider(props: { clip: Clip; prop: AnimProp; label: string; min: num
           step={props.step}
           value={value * k}
           onChange={(e) => {
-            last.current = { type: 'setProp', clipId: clip.id, prop, value: Number(e.target.value) / k, at: controller.propTime(clip.id) };
+            last.current = { type: 'setProp', clipId: clip.id, prop, value: Number(e.target.value) / k, at: controller.propTime(clip.id), key: useStore.getState().autoKey || undefined };
             controller.setDraft(last.current);
           }}
           onPointerUp={commit}
@@ -265,7 +265,7 @@ function FxSlider({ clip, fx, param }: { clip: Clip; fx: EffectInstance; param: 
           step={step}
           value={value}
           onChange={(e) => {
-            last.current = { type: 'setEffectValue', clipId: clip.id, effectId: fx.id, param: param.id, value: Number(e.target.value), at: controller.propTime(clip.id) };
+            last.current = { type: 'setEffectValue', clipId: clip.id, effectId: fx.id, param: param.id, value: Number(e.target.value), at: controller.propTime(clip.id), key: useStore.getState().autoKey || undefined };
             controller.setDraft(last.current);
           }}
           onPointerUp={commit}
@@ -424,6 +424,114 @@ function SpeedSettings({ clip }: { clip: MediaClip }) {
   );
 }
 
+const EASE_NAMES = ['linear', 'easeIn', 'easeOut', 'easeInOut', 'overshoot', 'anticipate', 'hold'] as const;
+
+/** Curve editor for a keyframe's easing: time runs left to right, the value bottom to top; drag the two handles. */
+function BezierEditor({ ease, onLive, onCommit }: { ease: readonly [number, number, number, number]; onLive: (e: [number, number, number, number]) => void; onCommit: () => void }) {
+  const W = 200;
+  const H = 150;
+  const PAD = 12;
+  // The value axis shows -0.5 to 1.5, so overshoot and pull-back fit.
+  const px = (x: number) => PAD + x * (W - 2 * PAD);
+  const py = (y: number) => PAD + ((1.5 - y) / 2) * (H - 2 * PAD);
+  const [x1, y1, x2, y2] = ease;
+  const drag = (which: 0 | 1) => (e: ReactPointerEvent<SVGCircleElement>) => {
+    e.preventDefault();
+    const dot = e.currentTarget;
+    const svg = dot.ownerSVGElement!;
+    dot.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      const r = svg.getBoundingClientRect();
+      const x = Math.min(1, Math.max(0, ((ev.clientX - r.left) / r.width * W - PAD) / (W - 2 * PAD)));
+      const y = Math.min(1.5, Math.max(-0.5, 1.5 - (((ev.clientY - r.top) / r.height * H - PAD) / (H - 2 * PAD)) * 2));
+      const round = (v: number) => Math.round(v * 100) / 100;
+      onLive(which === 0 ? [round(x), round(y), x2, y2] : [x1, y1, round(x), round(y)]);
+    };
+    const up = () => {
+      dot.removeEventListener('pointermove', move);
+      dot.removeEventListener('pointerup', up);
+      onCommit();
+    };
+    dot.addEventListener('pointermove', move);
+    dot.addEventListener('pointerup', up);
+  };
+  return (
+    <svg data-testid="bezier" viewBox={`0 0 ${W} ${H}`} className="w-full touch-none rounded-lg border border-line bg-bg">
+      <line x1={px(0)} y1={py(0)} x2={px(1)} y2={py(0)} stroke="var(--color-line)" />
+      <line x1={px(0)} y1={py(1)} x2={px(1)} y2={py(1)} stroke="var(--color-line)" />
+      <line x1={px(0)} y1={py(0)} x2={px(x1)} y2={py(y1)} stroke="var(--color-muted)" strokeDasharray="3 3" />
+      <line x1={px(1)} y1={py(1)} x2={px(x2)} y2={py(y2)} stroke="var(--color-muted)" strokeDasharray="3 3" />
+      <path d={`M ${px(0)} ${py(0)} C ${px(x1)} ${py(y1)}, ${px(x2)} ${py(y2)}, ${px(1)} ${py(1)}`} fill="none" stroke="var(--color-accent-strong)" strokeWidth="2.5" />
+      <circle data-testid="bezier-h1" cx={px(x1)} cy={py(y1)} r="7" fill="var(--color-warn)" className="cursor-grab" onPointerDown={drag(0)} />
+      <circle data-testid="bezier-h2" cx={px(x2)} cy={py(y2)} r="7" fill="var(--color-ok)" className="cursor-grab" onPointerDown={drag(1)} />
+    </svg>
+  );
+}
+
+/** Keyframe navigation, removal and easing for the selected clip, plus the auto-keyframe switch. */
+function KeyframePanel({ clip }: { clip: Clip }) {
+  const t = useT();
+  const time = useStore((s) => s.time);
+  const autoKey = useStore((s) => s.autoKey);
+  const last = useRef<Command | null>(null);
+  const keys = clipKeyTimes(clip);
+  const index = keys.findIndex((k) => k.n === time.n && k.d === time.d);
+  const ease = index >= 0 ? easeAt(clip, sub(time, clip.start)) : null;
+  const setEase = (e: Ease) => controller.edit({ type: 'setKeysEase', clipId: clip.id, at: time, ease: e }, 'history.key-ease');
+  const isLast = index === keys.length - 1;
+  return (
+    <div className="flex flex-col gap-2" data-testid="keyframe-panel">
+      <h3 className="cx-panel-title">{t('key.title')}</h3>
+      <label className="flex items-center gap-2 text-xs text-text">
+        <input type="checkbox" data-testid="auto-key" className="h-4 w-4 accent-accent" checked={autoKey} onChange={(e) => useStore.setState({ autoKey: e.target.checked })} />
+        {t('key.auto')}
+      </label>
+      {keys.length === 0 ? (
+        <p className="text-[11px] text-muted">{t('key.none')}</p>
+      ) : (
+        <>
+          <div className="flex items-center gap-1">
+            <IconButton icon="prev" size={15} testId="key-prev" label={t('key.prev')} onClick={() => controller.keyNav(-1)} />
+            <span data-testid="key-status" className="min-w-0 flex-1 truncate text-center text-xs text-text">
+              {index >= 0 ? t('key.here', { i: index + 1, n: keys.length }) : t('key.count', { n: keys.length })}
+            </span>
+            <IconButton icon="next" size={15} testId="key-next" label={t('key.next')} onClick={() => controller.keyNav(1)} />
+            <IconButton icon="trash" size={15} testId="key-delete" label={t('key.delete')} disabled={index < 0} onClick={() => controller.edit({ type: 'removeKeysAt', clipId: clip.id, at: time }, 'history.key-delete')} />
+          </div>
+          {index >= 0 && !isLast && (
+            <>
+              <p className="text-[11px] font-medium text-muted">{t('key.ease')}</p>
+              <div className="grid grid-cols-4 gap-1">
+                {EASE_NAMES.map((name) => (
+                  <button key={name} type="button" data-testid={`ease-${name}`} className={`cx-chip px-0 text-[10px] ${JSON.stringify(ease) === JSON.stringify(EASES[name]) ? 'cx-chip-on' : ''}`} onClick={() => setEase(EASES[name])}>
+                    {t(`ease.${name}`)}
+                  </button>
+                ))}
+              </div>
+              {Array.isArray(ease) && (
+                <>
+                  <BezierEditor
+                    ease={ease as readonly [number, number, number, number]}
+                    onLive={(e) => {
+                      last.current = { type: 'setKeysEase', clipId: clip.id, at: time, ease: e };
+                      controller.setDraft(last.current);
+                    }}
+                    onCommit={() => {
+                      if (last.current) controller.commitDraft(last.current, 'history.key-ease');
+                      last.current = null;
+                    }}
+                  />
+                  <p className="text-[11px] text-muted">{t('ease.custom')}</p>
+                </>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
 const EQ_PRESETS: { key: 'flat' | 'voice' | 'warm' | 'bright' | 'phone'; low: number; mid: number; high: number }[] = [
   { key: 'flat', low: 0, mid: 0, high: 0 },
   { key: 'voice', low: -4, mid: 3, high: 4 },
@@ -546,6 +654,7 @@ function ClipSettings() {
           <PropSlider clip={visual.clip} prop="opacity" label={t('insp.opacity')} min={0} max={100} step={1} scale={100} show={pct} />
         </div>
       )}
+      <KeyframePanel clip={(visual ?? hits[0]!).clip} />
       {audible.slice(0, 2).map(({ clip, track }) => (
         <div key={clip.id} className="flex flex-col gap-3">
           <PropSlider clip={clip} prop="volume" label={`${t('insp.volume')} · ${track.name}`} min={0} max={400} step={1} scale={100} show={pct} />

@@ -1,5 +1,5 @@
 import {
-  type AnimProp, type Asset, type Clip, type Command, type Cue, EditError, captionCues, defaultText, findSilences, groupWords, isFiller, transcriptWords, parseSubtitles, sub, toAss, toSrt, toVtt, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
+  type AnimProp, type Asset, type Clip, type Command, type Cue, EditError, captionCues, clipKeyTimes, defaultText, findSilences, groupWords, isFiller, transcriptWords, parseSubtitles, sub, toAss, toSrt, toVtt, type Id, type Project, ProjectFormatError, type Rational, ZERO, add, applyCommand, canRedo, canUndo,
   clamp, clipEnd, crc32End, crc32Start, crc32Update, createHistory, createProject, createTrack, execute, findClip, frameAt, frameTime, fromSeconds, gt, gte, isFree, lt, makeAdjustClip, makeMediaClip, makeTextClip, max, mul, sourceTime,
   newId, parseProject, projectDuration, rat, readZipDirectory, redo, serializeProject, snapToFrame, toSeconds, undo, withFreshIds, withLinked, writeZip,
   ZipError, type ZipSource,
@@ -1037,6 +1037,20 @@ class Controller {
     const p = selectProject(this.state);
     const c = p ? findClip(p, clipId)?.clip : null;
     return c ? clamp(this.state.time, c.start, clipEnd(c)) : this.state.time;
+  }
+
+  /** Moves the playhead to the next (1) or previous (-1) keyframe of the selected clips. */
+  keyNav(dir: 1 | -1): void {
+    const p = this.project;
+    if (!p) return;
+    const now = this.state.time;
+    const times = this.state.selection.flatMap((id) => {
+      const c = findClip(p, id)?.clip;
+      return c ? clipKeyTimes(c) : [];
+    });
+    const ahead = times.filter((t) => (dir === 1 ? gt(t, now) : lt(t, now))).sort((a, b) => toSeconds(a) - toSeconds(b));
+    const target = dir === 1 ? ahead[0] : ahead[ahead.length - 1];
+    if (target) this.seek(target);
   }
 
   toggleKey(clipId: Id, prop: AnimProp): void {

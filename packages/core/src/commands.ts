@@ -1,4 +1,4 @@
-import { removeKey, setEase, setValue, shiftKeys, evalAnim, keyAt } from './anim';
+import { removeKey, setEase, setValue, shiftKeys, evalAnim, keyAt, moveKey } from './anim';
 import { type Anim, type AnimProp, type Asset, type AudioSettings, type BlendMode, type Clip, type Ease, type EffectInstance, type Id, type Marker, type Project, type TextProps, type Track, newId } from './model';
 import { clipEnd, findClip, headRoom, sourceSpan, tailRoom } from './timeline';
 import { type Rational, ZERO, add, clamp, cmp, div, eq, frameAt, frameTime, gt, gte, lt, lte, max, min, mul, rat, sub } from './time';
@@ -32,6 +32,10 @@ export type Command =
   /** Adds a keyframe at `at` holding the current value, or removes the one that is there. */
   | { type: 'toggleKey'; clipId: Id; prop: AnimProp; at: Rational }
   | { type: 'setEase'; clipId: Id; prop: AnimProp; at: Rational; ease: Ease }
+  /** The next three act on every keyframe a clip has at one time (position, size, volume, effect settings alike). */
+  | { type: 'moveKeys'; clipId: Id; from: Rational; to: Rational }
+  | { type: 'removeKeysAt'; clipId: Id; at: Rational }
+  | { type: 'setKeysEase'; clipId: Id; at: Rational; ease: Ease }
   | { type: 'setText'; clipId: Id; text: Partial<TextProps> }
   | { type: 'addEffect'; clipId: Id; effect: EffectInstance; index?: number }
   | { type: 'removeEffect'; clipId: Id; effectId: Id }
@@ -468,6 +472,12 @@ export function applyCommand(p: Project, cmd: Command): Project {
         const a = getAnim(c, cmd.prop);
         return a ? withAnim(c, cmd.prop, setEase(a, sub(cmd.at, c.start), cmd.ease)) : c;
       });
+    case 'moveKeys':
+      return updateClip(p, cmd.clipId, (c) => mapAnims(c, (a) => moveKey(a, sub(cmd.from, c.start), sub(cmd.to, c.start))));
+    case 'removeKeysAt':
+      return updateClip(p, cmd.clipId, (c) => mapAnims(c, (a) => removeKey(a, sub(cmd.at, c.start))));
+    case 'setKeysEase':
+      return updateClip(p, cmd.clipId, (c) => mapAnims(c, (a) => setEase(a, sub(cmd.at, c.start), cmd.ease)));
     case 'setText':
       return updateClip(p, cmd.clipId, (c) => (c.kind === 'text' ? { ...c, text: { ...c.text, ...cmd.text } } : c));
     case 'addEffect':

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { type Command, EditError, applyCommand } from './commands';
 import { canRedo, canUndo, createHistory, execute, redo, undo } from './history';
 import { type Asset, type Clip, type Project, makeAdjustClip, makeMediaClip, makeTextClip } from './model';
-import { evalAnim } from './anim';
+import { EASES, clipKeyTimes, easeAt, evalAnim } from './anim';
 import { createTrack } from './project-io';
 import { createProject, parseProject, serializeProject } from './project-io';
 import { clipAt, clipEnd, findClip, projectDuration, snap, snapPoints, sourceTime, withLinked } from './timeline';
@@ -262,6 +262,36 @@ describe('keyframes and text', () => {
     p = run(p, { type: 'splitClips', clipIds: ['cap'], at: S(72) });
     const right = p.tracks[2]!.clips[p.tracks[2]!.clips.length - 1]!;
     expect(right.kind === 'text' && right.words!.map((w) => [toSeconds(w.t0), toSeconds(w.t1)])).toEqual([[-2, -1], [1, 2]]);
+  });
+
+  it('keyframes at one time move, change easing and are removed together', () => {
+    let { p } = fixture();
+    for (const prop of ['opacity', 'scale'] as const) {
+      p = run(p, { type: 'setProp', clipId: 'b', prop, value: 0.2, at: S(5), key: true });
+      p = run(p, { type: 'setProp', clipId: 'b', prop, value: 1, at: S(8), key: true });
+    }
+    p = run(p, { type: 'addEffect', clipId: 'b', effect: { id: 'e1', type: 'blur', enabled: true, values: {}, colors: {} } });
+    p = run(p, { type: 'setEffectValue', clipId: 'b', effectId: 'e1', param: 'amount', value: 0.5, at: S(5), key: true });
+    const times = (q: Project) => clipKeyTimes(findClip(q, 'b')!.clip).map(toSeconds);
+    expect(times(p)).toEqual([5, 8]);
+    // Drag the first keyframe one second later: all three properties follow.
+    p = run(p, { type: 'moveKeys', clipId: 'b', from: S(5), to: S(6) });
+    expect(times(p)).toEqual([6, 8]);
+    const c = findClip(p, 'b')!.clip;
+    expect([c.transform.opacity.keys![0]!.v, c.transform.scale.keys![0]!.v, c.effects[0]!.values['amount']!.keys![0]!.v]).toEqual([0.2, 0.2, 0.5]);
+    // One easing for the whole keyframe, read back as a single value.
+    p = run(p, { type: 'setKeysEase', clipId: 'b', at: S(6), ease: EASES.overshoot });
+    expect(easeAt(findClip(p, 'b')!.clip, S(2))).toEqual(EASES.overshoot);
+    // Overshoot goes past the target before settling.
+    const scaleAt = (n: number, d = 1) => evalAnim(findClip(p, 'b')!.clip.transform.scale, sub(S(n, d), S(4)));
+    expect(Math.max(scaleAt(15, 2), scaleAt(31, 4))).toBeGreaterThan(1);
+    expect(scaleAt(8)).toBe(1);
+    // Moving onto another keyframe replaces it; removing clears every property at that time.
+    const merged = run(p, { type: 'moveKeys', clipId: 'b', from: S(6), to: S(8) });
+    expect(times(merged)).toEqual([8]);
+    p = run(p, { type: 'removeKeysAt', clipId: 'b', at: S(6) });
+    expect(times(p)).toEqual([8]);
+    expect(easeAt(findClip(p, 'b')!.clip, S(2))).toBeNull();
   });
 
   it('volume belongs to media clips only', () => {
